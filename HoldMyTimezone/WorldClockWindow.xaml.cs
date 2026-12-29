@@ -73,14 +73,8 @@ public sealed partial class WorldClockWindow : Window
 
     private bool IsClosing => _closed || _lifetimeCancellation.IsCancellationRequested;
 
-    /// <summary>Requests opening or focusing the independent world-map window.</summary>
-    internal event EventHandler? WorldMapRequested;
-
-    /// <summary>Requests opening or focusing the independent lunar-phase window.</summary>
-    internal event EventHandler? LunarPhaseRequested;
-
     /// <summary>Requests opening a celestial work surface using its stable window identity.</summary>
-    internal event Action<string>? CelestialWindowRequested;
+    internal event Action<WindowViewDefinition>? CelestialWindowRequested;
 
     /// <summary>Requests opening the shared city settings.</summary>
     internal event Action<Window>? ConfigurationRequested;
@@ -230,24 +224,13 @@ public sealed partial class WorldClockWindow : Window
     }
 
     /// <summary>Routes a clock-menu selection to the appropriate astronomy request.</summary>
-    private void OpenAstronomyWindow(string windowKey)
+    private void OpenAstronomyWindow(WindowViewDefinition destination)
     {
-        if (windowKey == WindowStateKeys.WorldMap)
-        {
-            WorldMapRequested?.Invoke(this, EventArgs.Empty);
-        }
-        else if (windowKey == WindowStateKeys.LunarPhase)
-        {
-            LunarPhaseRequested?.Invoke(this, EventArgs.Empty);
-        }
-        else
-        {
-            CelestialWindowRequested?.Invoke(windowKey);
-        }
+        CelestialWindowRequested?.Invoke(destination);
     }
 
     /// <summary>Requests the independent lunar phase window.</summary>
-    private void LunarPhaseButton_Click(object sender, RoutedEventArgs e) => LunarPhaseRequested?.Invoke(this, EventArgs.Empty);
+    private void LunarPhaseButton_Click(object sender, RoutedEventArgs e) => OpenAstronomyWindow(WindowViewCatalog.Get(WindowStateKeys.LunarPhase));
 
     /// <summary>Opens the city picker from the empty clock workspace.</summary>
     private void EmptyStateAddButton_Click(object sender, RoutedEventArgs e) => AddCityRequested?.Invoke(this);
@@ -324,6 +307,13 @@ public sealed partial class WorldClockWindow : Window
     {
         _lifetimeCancellation.Cancel();
         Close();
+    }
+
+    /// <summary>Releases an incomplete window without overwriting its saved placement.</summary>
+    internal void CloseAfterFailedOpening()
+    {
+        _placement.Dispose();
+        CloseForShutdown();
     }
 
     /// <summary>Restores window placement and initializes presentation after the visual tree is ready.</summary>
@@ -831,7 +821,7 @@ public sealed partial class WorldClockWindow : Window
     {
         if (!IsClosing)
         {
-            _dialogs.Notifications.ShowWarning(WorldClockNotificationBanner, T("WorldClock.ErrorTitle"), T(messageKey));
+            _dialogs.Notifications.ShowWarning(WorldClockNotificationBanner, T("WorldClock.ErrorTitle"), _strings.TranslateOperationMessage(messageKey));
         }
     }
 

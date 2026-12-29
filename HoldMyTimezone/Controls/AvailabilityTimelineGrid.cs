@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+using System.Collections.ObjectModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -146,7 +147,7 @@ public sealed partial class AvailabilityTimelineGrid : UserControl
 
     private void ScrollToSlot(DateTimeOffset instant)
     {
-        var item = (TimelineRows.ItemsSource as AvailabilityRowPresentation[])?.FirstOrDefault(entry =>
+        var item = (TimelineRows.ItemsSource as ObservableCollection<AvailabilityRowPresentation>)?.FirstOrDefault(entry =>
             entry.Row.StartUtc <= instant && instant < entry.Row.EndUtc);
         if (item is null) return;
         TimelineRows.SelectedItem = item;
@@ -224,49 +225,87 @@ public sealed partial class AvailabilityTimelineGrid : UserControl
         var referenceCityName = _snapshot.Cities.Single(city => city.Clock.CityId == _snapshot.ReferenceCityId).Clock.CityName;
         var items = _snapshot.Rows.Select(row => new AvailabilityRowPresentation(row, _snapshot.Cities, _strings, _rowHeight,
             _columns, referenceCityName, row.StartUtc <= _snapshot.NowUtc && _snapshot.NowUtc < row.EndUtc, _emptyCells, GetGroups(_snapshot), _snapshot.HomeCityId, _palette)).ToArray();
-        TimelineRows.ItemsSource = items;
+        TimelineRows.ItemsSource = new ObservableCollection<AvailabilityRowPresentation>(items);
         TimelineRows.SelectedItem = items.FirstOrDefault(i => i.Row.StartUtc == selected);
         UtcLabels.Children.Clear();
         foreach (var item in items)
         {
-            var row = item.Row;
-            var now = item.IsCurrentSlot;
-            var label = new TextBlock
-            {
-                Text = (now ? "● " : "") + row.StartUtc.ToString("HH:mm\nddd d MMM", _strings.Culture),
-                FontSize = 14,
-                TextAlignment = TextAlignment.Center,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            ToolTipService.SetToolTip(label, row.StartUtc.ToString("ddd d MMM HH:mm", _strings.Culture) + " UTC");
-            var content = new Grid();
-            content.Children.Add(label);
-            if (now)
-            {
-                label.Foreground = (Brush)Microsoft.UI.Xaml.Application.Current.Resources["SystemFillColorCriticalBrush"];
-                label.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
-                AutomationProperties.SetName(label, _strings.Translate("Planner.NowLabel") + " · " + label.Text + " UTC");
-                AvailabilityTimelineRowControl.AddCurrentSlotHighlight(content);
-            }
-            if (row.ReferenceDayBoundary is { } boundary)
-            {
-                var fraction = (boundary.InstantUtc - row.StartUtc).Ticks / (double)(row.EndUtc - row.StartUtc).Ticks;
-                var marker = new Border
-                {
-                    Height = 2,
-                    VerticalAlignment = VerticalAlignment.Top,
-                    Margin = new Thickness(0, Math.Clamp(fraction * _rowHeight, 0, _rowHeight - 2), 0, 0),
-                    Background = (Brush)Microsoft.UI.Xaml.Application.Current.Resources["AccentFillColorDefaultBrush"]
-                };
-                var markerLabel = _strings.Format("Planner.ReferenceDayStarts", referenceCityName, boundary.LocalDate.ToString("D", _strings.Culture));
-                ToolTipService.SetToolTip(marker, markerLabel);
-                AutomationProperties.SetName(marker, markerLabel);
-                content.Children.Add(marker);
-            }
-            UtcLabels.Children.Add(new Border { Height = _rowHeight, Child = content });
+            UtcLabels.Children.Add(CreateGutterRow(item));
         }
         _rendering = false;
+    }
+
+    /// <summary>Updates the two rows whose current-time marker changed.</summary>
+    internal void UpdateNow(DateTimeOffset nowUtc)
+    {
+        if (_snapshot is not { } snapshot || TimelineRows.ItemsSource is not ObservableCollection<AvailabilityRowPresentation> items)
+        {
+            return;
+        }
+
+        _snapshot = snapshot with { NowUtc = nowUtc };
+        var selected = TimelineRows.SelectedItem as AvailabilityRowPresentation;
+        _rendering = true;
+        try
+        {
+            for (var index = 0; index < items.Count; index++)
+            {
+                var row = items[index];
+                var isCurrent = row.Row.StartUtc <= nowUtc && nowUtc < row.Row.EndUtc;
+                if (row.IsCurrentSlot == isCurrent) continue;
+
+                var updated = row with { IsCurrentSlot = isCurrent };
+                items[index] = updated;
+                UtcLabels.Children[index] = CreateGutterRow(updated);
+                if (ReferenceEquals(selected, row)) TimelineRows.SelectedItem = updated;
+            }
+        }
+        finally
+        {
+            _rendering = false;
+        }
+    }
+
+    private Border CreateGutterRow(AvailabilityRowPresentation item)
+    {
+        var strings = item.Strings;
+        var referenceCityName = item.ReferenceCityName ?? "";
+        var row = item.Row;
+        var now = item.IsCurrentSlot;
+        var label = new TextBlock
+        {
+            Text = (now ? "● " : "") + row.StartUtc.ToString("HH:mm\nddd d MMM", strings.Culture),
+            FontSize = 14,
+            TextAlignment = TextAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        ToolTipService.SetToolTip(label, row.StartUtc.ToString("ddd d MMM HH:mm", strings.Culture) + " UTC");
+        var content = new Grid();
+        content.Children.Add(label);
+        if (now)
+        {
+            label.Foreground = (Brush)Microsoft.UI.Xaml.Application.Current.Resources["SystemFillColorCriticalBrush"];
+            label.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+            AutomationProperties.SetName(label, strings.Translate("Planner.NowLabel") + " · " + label.Text + " UTC");
+            AvailabilityTimelineRowControl.AddCurrentSlotHighlight(content);
+        }
+        if (row.ReferenceDayBoundary is { } boundary)
+        {
+            var fraction = (boundary.InstantUtc - row.StartUtc).Ticks / (double)(row.EndUtc - row.StartUtc).Ticks;
+            var marker = new Border
+            {
+                Height = 2,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, Math.Clamp(fraction * _rowHeight, 0, _rowHeight - 2), 0, 0),
+                Background = (Brush)Microsoft.UI.Xaml.Application.Current.Resources["AccentFillColorDefaultBrush"]
+            };
+            var markerLabel = strings.Format("Planner.ReferenceDayStarts", referenceCityName, boundary.LocalDate.ToString("D", strings.Culture));
+            ToolTipService.SetToolTip(marker, markerLabel);
+            AutomationProperties.SetName(marker, markerLabel);
+            content.Children.Add(marker);
+        }
+        return new Border { Height = _rowHeight, Child = content };
     }
 
     private void SyncGutter(object? sender, ScrollViewerViewChangedEventArgs e) => GutterScroller.ChangeView(null, _vertical?.VerticalOffset, null, true);

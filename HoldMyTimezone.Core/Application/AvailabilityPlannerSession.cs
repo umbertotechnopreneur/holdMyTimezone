@@ -16,6 +16,9 @@ public sealed class AvailabilityPlannerSession
     /// <summary>Gets or sets the committed time step for subsequent requests.</summary>
     public int StepMinutes { get; set; } = 30;
 
+    /// <summary>Checks the same schedule rules used by durable saving.</summary>
+    public static bool IsScheduleValid(AvailabilitySchedule schedule) => AvailabilityPlannerService.IsValid(schedule);
+
     /// <summary>Gets the current complete request, or null while an edit is incomplete.</summary>
     public AvailabilityPlannerRequest? Request => _isLive
         ? new(_cityId, StepMinutes: StepMinutes)
@@ -34,6 +37,30 @@ public sealed class AvailabilityPlannerSession
 
     /// <summary>Uses the current instant in the selected city.</summary>
     public void UseLive() => _isLive = true;
+
+    /// <summary>Moves the current marker while the projected civil day and UTC offset are still valid.</summary>
+    public bool TryAdvanceNow(DateTimeOffset nowUtc)
+    {
+        if (Snapshot is not { } snapshot)
+        {
+            return false;
+        }
+
+        var row = snapshot.Rows.FirstOrDefault(item => item.StartUtc <= nowUtc && nowUtc < item.EndUtc);
+        if (_isLive)
+        {
+            var referenceIndex = Array.FindIndex(snapshot.Cities.ToArray(), city => city.Clock.CityId == snapshot.ReferenceCityId);
+            if (row is null || referenceIndex < 0 ||
+                row.Cells[referenceIndex].LocalStart.Date != snapshot.ReferenceLocalTime.Date ||
+                row.Cells[referenceIndex].LocalStart.Offset != snapshot.ReferenceLocalTime.Offset)
+            {
+                return false;
+            }
+        }
+
+        Snapshot = snapshot with { NowUtc = nowUtc };
+        return true;
+    }
 
     /// <summary>Reconciles a removed reference city before the next projection request.</summary>
     public void ReconcileCities(IReadOnlyList<WorldClockItem> cities)

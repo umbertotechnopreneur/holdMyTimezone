@@ -146,7 +146,7 @@ internal sealed class WorldClockOptionsWindow : Window
         if (!_closed)
         {
             _dialogs.Notifications.ShowWarning(_notificationBanner,
-                _strings.Translate("WorldClock.ErrorTitle"), _strings.Translate(messageKey));
+                _strings.Translate("WorldClock.ErrorTitle"), _strings.TranslateOperationMessage(messageKey));
         }
     }
 

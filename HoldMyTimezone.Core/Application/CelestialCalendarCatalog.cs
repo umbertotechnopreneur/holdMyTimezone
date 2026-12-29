@@ -64,6 +64,19 @@ internal static class CelestialCalendarCatalog
     /// <summary>Gets the reviewed catalog embedded in HoldMyTimezone.Core.</summary>
     internal static CelestialCalendarDataset Current => Loaded.Value;
 
+    /// <summary>Compares selected countries with their published civil date ranges.</summary>
+    internal static CelestialHolidayCoverage? GetCoverage(CelestialCalendarDataset catalog,
+        IReadOnlyList<string>? countryCodes, DateOnly first, DateOnly last)
+    {
+        if (countryCodes is not { Count: > 0 }) return null;
+
+        var selected = catalog.Countries.Where(country => countryCodes.Contains(country.Code, StringComparer.Ordinal)).ToArray();
+        var incomplete = selected.Where(country => first < country.CoverageStart || last > country.CoverageEnd)
+            .Select(country => country.Code).ToArray();
+        return new(selected.Any(country => first <= country.CoverageEnd && last >= country.CoverageStart),
+            Array.AsReadOnly(incomplete));
+    }
+
     #endregion
 
     #region Implementation

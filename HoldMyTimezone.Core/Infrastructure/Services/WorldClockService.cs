@@ -369,16 +369,14 @@ public sealed class WorldClockService : IDisposable
         WorldClockSnapshot snapshot,
         CancellationToken cancellationToken)
     {
-        var clocks = new List<WorldClockItem>(snapshot.Clocks.Count);
-        foreach (var clock in snapshot.Clocks)
+        if (snapshot.Clocks.Count == 0)
         {
-            // Reuse the shared NOAA cache so every selected city receives the same current global condition.
-            var alert = await CelestialSpaceWeatherService.GetCurrentSignificantAlertAsync(
-                snapshot.InstantUtc, cancellationToken).ConfigureAwait(false);
-            clocks.Add(clock with { SpaceWeatherAlert = alert });
+            return snapshot;
         }
 
-        return snapshot with { Clocks = clocks.AsReadOnly() };
+        var alert = await CelestialSpaceWeatherService.GetCurrentSignificantAlertAsync(
+            snapshot.InstantUtc, cancellationToken).ConfigureAwait(false);
+        return snapshot with { Clocks = Array.AsReadOnly(snapshot.Clocks.Select(clock => clock with { SpaceWeatherAlert = alert }).ToArray()) };
     }
 
     /// <summary>Projects selected cities at one instant with local astronomy, seasons, and weather.</summary>

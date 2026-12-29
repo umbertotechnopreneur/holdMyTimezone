@@ -112,14 +112,15 @@ public static class WindowInteropService
     }
 
     /// <summary>Disables the other enabled native windows owned by the current UI thread.</summary>
-    public static IReadOnlyList<IntPtr> DisableCurrentThreadPeerWindows(IntPtr dialogHandle)
+    public static IReadOnlyList<IntPtr> DisableCurrentThreadPeerWindows(IntPtr dialogHandle, IntPtr modalOwner = default)
     {
         ArgumentOutOfRangeException.ThrowIfEqual(dialogHandle, IntPtr.Zero);
         var disabled = new List<IntPtr>();
         Marshal.SetLastPInvokeError(0);
         var enumerated = EnumThreadWindows(GetCurrentThreadId(), (windowHandle, parameter) =>
         {
-            if (windowHandle == dialogHandle || !IsWindowEnabled(windowHandle))
+            if (windowHandle == dialogHandle || (modalOwner != IntPtr.Zero && windowHandle != modalOwner) ||
+                !IsWindowEnabled(windowHandle))
             {
                 return true;
             }

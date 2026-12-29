@@ -36,13 +36,13 @@ internal static class CelestialSpaceWeatherService
     private static readonly TimeSpan RelevantInstantWindow = TimeSpan.FromHours(48);
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
     private static readonly HttpClient Http = new() { Timeout = RequestTimeout };
-    private static readonly SemaphoreSlim RefreshGate = new(1, 1);
+    private static readonly object RefreshLock = new();
     private static readonly JsonSerializerOptions SerializerOptions = new() { PropertyNameCaseInsensitive = true };
     private static readonly Regex KpPattern = new(@"Geomagnetic K-index of\s+(?<value>\d+(?:\.\d+)?)", RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
     private static readonly Regex ScalePattern = new(@"\b(?<family>[GSR])(?<value>[1-5])\b", RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
     private static readonly Regex ValidityPattern = new(@"(?:Valid From|Valid To|Now Valid Until|Begin Time):\s*(?<value>\d{4}\s+[A-Za-z]{3}\s+\d{2}\s+\d{4})\s+UTC", RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static DateTimeOffset? _lastRefreshAttemptUtc;
-    private static SpaceWeatherPayload _payload = SpaceWeatherPayload.Empty;
+    private static DateTimeOffset _lastRefreshAttemptUtc;
+    private static Task<SpaceWeatherPayload>? _refresh;
 
     #endregion
 
@@ -98,37 +98,38 @@ internal static class CelestialSpaceWeatherService
     #region Implementation
 
     /// <summary>Refreshes the shared NOAA cache at most once per interval.</summary>
-    private static async Task<SpaceWeatherPayload> GetPayloadAsync(CancellationToken cancellationToken)
+    private static Task<SpaceWeatherPayload> GetPayloadAsync(CancellationToken cancellationToken)
     {
-        await RefreshGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        cancellationToken.ThrowIfCancellationRequested();
+        Task<SpaceWeatherPayload> refresh;
+        lock (RefreshLock)
         {
             var now = DateTimeOffset.UtcNow;
-            if (_lastRefreshAttemptUtc is not null && now - _lastRefreshAttemptUtc < RefreshInterval)
+            if (_refresh is null || (_refresh.IsCompleted && now - _lastRefreshAttemptUtc >= RefreshInterval))
             {
-                return _payload;
+                _lastRefreshAttemptUtc = now;
+                _refresh = FetchPayloadAsync(now);
             }
 
-            // Complete one shared fetch even if the requesting view is closed, so cancellations cannot hammer NOAA's public endpoints.
-            _lastRefreshAttemptUtc = now;
-            try
-            {
-                var kpTask = GetJsonAsync<KpResponse[]>(KpForecastUri);
-                var alertsTask = GetJsonAsync<AlertResponse[]>(AlertsUri);
-                await Task.WhenAll(kpTask, alertsTask).ConfigureAwait(false);
-                _payload = ParsePayload(kpTask.Result, alertsTask.Result, now);
-            }
-            catch (Exception error) when (error is HttpRequestException or IOException or JsonException or FormatException or OperationCanceledException)
-            {
-                // Space weather is an optional live annotation: a failed public request leaves no claimed condition for this refresh interval.
-                _payload = SpaceWeatherPayload.Empty;
-            }
-
-            return _payload;
+            refresh = _refresh;
         }
-        finally
+
+        // Closing a view cancels its wait. Concurrent viewers continue to share the provider request.
+        return refresh.WaitAsync(cancellationToken);
+    }
+
+    private static async Task<SpaceWeatherPayload> FetchPayloadAsync(DateTimeOffset now)
+    {
+        try
         {
-            RefreshGate.Release();
+            var kp = GetJsonAsync<KpResponse[]>(KpForecastUri);
+            var alerts = GetJsonAsync<AlertResponse[]>(AlertsUri);
+            await Task.WhenAll(kp, alerts).ConfigureAwait(false);
+            return ParsePayload(await kp.ConfigureAwait(false), await alerts.ConfigureAwait(false), now);
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException or JsonException or FormatException or OperationCanceledException)
+        {
+            return SpaceWeatherPayload.Empty;
         }
     }
 

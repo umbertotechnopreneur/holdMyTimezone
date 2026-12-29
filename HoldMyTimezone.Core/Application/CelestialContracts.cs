@@ -23,11 +23,16 @@ public sealed record CelestialRequest(string CityId, DateTimeOffset InstantUtc, 
 {
     /// <summary>Includes calendar events and observations used by the astronomical agenda.</summary>
     public bool IncludeAgenda { get; init; } = true;
+
+    /// <summary>Includes remote space weather in the agenda projection.</summary>
+    public bool IncludeSpaceWeather { get; init; } = true;
 }
 
 /// <summary>Requests a Gregorian month and optionally its neighbors for a catalog city.</summary>
 public sealed record CelestialMonthRequest(string CityId, DateOnly Month, bool IncludeAdjacentMonths)
 {
+    /// <summary>Includes remote space weather when the month intersects the forecast window.</summary>
+    public bool IncludeSpaceWeather { get; init; } = true;
     /// <summary>Gets the first supported Gregorian year.</summary>
     public const int MinimumYear = 1900;
 
@@ -36,7 +41,14 @@ public sealed record CelestialMonthRequest(string CityId, DateOnly Month, bool I
 }
 
 /// <summary>Contains the city-local events shown in the requested months.</summary>
-public sealed record CelestialMonth(IReadOnlyList<CelestialAgendaEvent> Events);
+public sealed record CelestialMonth(IReadOnlyList<CelestialAgendaEvent> Events)
+{
+    /// <summary>Describes holiday coverage independently of computed astronomy events.</summary>
+    public CelestialHolidayCoverage? HolidayCoverage { get; init; }
+}
+
+/// <summary>Describes which selected countries lack holiday data for part or all of a requested range.</summary>
+public sealed record CelestialHolidayCoverage(bool HasAnyCoverage, IReadOnlyList<string> IncompleteCountries);
 
 /// <summary>Identifies the Sun, Moon, or a planet visible from Earth.</summary>
 public enum CelestialBodyKind
@@ -166,6 +178,9 @@ public sealed record CelestialSnapshot(
 
     /// <summary>Contains currently relevant NOAA SWPC data; it is empty for historical snapshots or unavailable feeds.</summary>
     public SpaceWeatherSnapshot SpaceWeather { get; init; } = SpaceWeatherSnapshot.Empty;
+
+    /// <summary>Describes the local holiday coverage in this agenda projection.</summary>
+    public CelestialHolidayCoverage? HolidayCoverage { get; init; }
 }
 
 /// <summary>Identifies a national holiday calendar available in the offline astronomical agenda.</summary>

@@ -135,6 +135,22 @@ public sealed class LauncherSurfaceContractTests
         Assert.DoesNotContain("SetAiKey", source, StringComparison.Ordinal);
     }
 
+    /// <summary>Raises the workspace only from the explicit launcher and tray commands.</summary>
+    [Fact]
+    public void WorkspaceReveal_IsAnExplicitCommand()
+    {
+        var launcher = File.ReadAllText(RepositoryFile("HoldMyTimezone/MainWindow.xaml.cs"));
+        var application = File.ReadAllText(RepositoryFile("HoldMyTimezone/App.xaml.cs"));
+        var placement = File.ReadAllText(RepositoryFile("HoldMyTimezone/WindowPlacementService.cs"));
+
+        Assert.Contains("ShowAll_Click(object sender, RoutedEventArgs args)", launcher, StringComparison.Ordinal);
+        Assert.Contains("await RevealOpenWindowsAsync();", launcher, StringComparison.Ordinal);
+        Assert.Contains("case TrayIconMenuCommand.ShowAllWindows: await RevealOpenWindowsAsync()", launcher, StringComparison.Ordinal);
+        Assert.DoesNotContain("RevealOpenWindowsAsync", application, StringComparison.Ordinal);
+        Assert.DoesNotContain("WorkspaceWindowActivated", placement, StringComparison.Ordinal);
+        Assert.Contains("&& WorkspaceWindowState.IsRestorable(placement._windowKey)", placement, StringComparison.Ordinal);
+    }
+
     /// <summary>Finds one shared XAML resource by its declared key.</summary>
     private static XElement NamedResource(XDocument document, string key) =>
         Assert.Single(document.Descendants(), node => node.Attributes().Any(attribute => attribute.Name.LocalName == "Key" && attribute.Value == key));

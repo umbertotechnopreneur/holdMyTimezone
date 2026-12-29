@@ -120,7 +120,10 @@ public sealed class TrayIconService : IDisposable
     public event Action<TrayIconMenuCommand>? CommandRequested;
 
     /// <summary>Occurs when a canonical desktop view is selected; handlers must defer work until the native callback returns.</summary>
-    public event Action<string>? ViewRequested;
+    public event Action<WindowViewDefinition>? ViewRequested;
+
+    /// <summary>Requests WinUI activation when the user shows the launcher from the notification area.</summary>
+    public event Action? LauncherRequested;
 
     #endregion
 
@@ -393,7 +396,14 @@ public sealed class TrayIconService : IDisposable
         }
 
         // Restoring the same native window preserves the active WinUI surface and places it in the foreground after a tray click.
-        ShowMainWindow();
+        if (LauncherRequested is { } showLauncher)
+        {
+            showLauncher();
+        }
+        else
+        {
+            ShowMainWindow();
+        }
     }
 
     /// <summary>Builds the localized native tray menu and forwards the selected command.</summary>
@@ -424,7 +434,7 @@ public sealed class TrayIconService : IDisposable
                 views = WindowViewCatalog.All;
                 for (var index = 0; index < views.Count; index++)
                 {
-                    AppendCommand(menu, MenuCommandFirstView + (uint)index, state.ViewLabels[views[index].WindowKey], state.WorkspaceReady);
+                    AppendCommand(menu, MenuCommandFirstView + (uint)index, state.ViewLabels[views[index].LabelKey], state.WorkspaceReady);
                 }
                 AppendSeparator(menu);
                 AppendCommand(menu, (uint)TrayIconMenuCommand.Settings, state.Settings, state.WorkspaceReady);
@@ -457,7 +467,7 @@ public sealed class TrayIconService : IDisposable
             }
             else if (command >= MenuCommandFirstView && command - MenuCommandFirstView < (uint)views.Count)
             {
-                ViewRequested?.Invoke(views[(int)(command - MenuCommandFirstView)].WindowKey);
+                ViewRequested?.Invoke(views[(int)(command - MenuCommandFirstView)]);
             }
             else if (Enum.IsDefined(typeof(TrayIconMenuCommand), command))
             {

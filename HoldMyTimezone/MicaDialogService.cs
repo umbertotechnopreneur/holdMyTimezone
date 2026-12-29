@@ -103,7 +103,8 @@ internal sealed class MicaDialogService
                 dialog,
                 dialog.WindowHandle,
                 dialog.ShowAsync,
-                dialog.DisposePlacement);
+                dialog.DisposePlacement,
+                modalOwner: ownerHandle);
         });
     }
 
@@ -297,7 +298,8 @@ internal sealed class MicaDialogService
         Window dialog,
         IntPtr dialogHandle,
         Func<Task<TResult>> showAsync,
-        Action disposePlacement)
+        Action disposePlacement,
+        IntPtr modalOwner = default)
     {
         ArgumentNullException.ThrowIfNull(dialog);
         ArgumentNullException.ThrowIfNull(showAsync);
@@ -306,7 +308,7 @@ internal sealed class MicaDialogService
         try
         {
             _activeWindow = dialog;
-            disabledPeerWindows = WindowInteropService.DisableCurrentThreadPeerWindows(dialogHandle);
+            disabledPeerWindows = WindowInteropService.DisableCurrentThreadPeerWindows(dialogHandle, modalOwner);
             return await showAsync();
         }
         finally

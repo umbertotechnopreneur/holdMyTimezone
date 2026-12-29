@@ -56,6 +56,29 @@ public sealed class LocalizationServiceTests
         Assert.DoesNotContain("{0}", strings.Format("Calendar.SelectedCountries", 1), StringComparison.Ordinal);
     }
 
+    /// <summary>Checks the operation and support feedback surfaced directly by WinUI.</summary>
+    [Fact]
+    public void OperationAndSupportMessagesExistInEverySupportedLanguage()
+    {
+        foreach (var locale in LocalizationService.SupportedLanguages)
+        {
+            var strings = new LocalizationService(locale);
+            foreach (var key in new[] { "StartupStatusUnavailable", "StartupUpdateFailed", "SettingsValidationFailed",
+                "RuntimeUnavailable", "IpcProtocolUnsupported", "RuntimeOperationFailed", "OperationCancelled",
+                "Options.Window.Opacity.Header", "About.DiagnosticsZipReady", "About.DiagnosticsEmailUnavailable",
+                "About.DiagnosticsZipError" })
+            {
+                Assert.True(strings.TryTranslate(key, out _), $"{locale}: {key}");
+            }
+
+            foreach (var key in new[] { "About.DiagnosticsZipSaved", "About.DiagnosticsZipAttach",
+                "About.DiagnosticsNoEmailApp", "About.DiagnosticsDraftOpened" })
+            {
+                Assert.Contains("example.zip", strings.Format(key, "example.zip"), StringComparison.Ordinal);
+            }
+        }
+    }
+
     /// <summary>Every dynamic identity displayed by sky, agenda, and clocks resolves in every shipped language.</summary>
     [Theory]
     [InlineData("en-US")]

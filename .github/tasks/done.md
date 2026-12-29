@@ -1,4 +1,5 @@
 # Latest completed work
 
-- Added scoped Windows build and packaging choices, an explicit draft switch, and package retention by target.
-- Aligned repository guidance and task files with the workspace standard.
+- Implemented independent widget activation, explicit workspace reveal, and typed navigation.
+- Improved diagnostics, Sentry preflight and transport coverage, startup, runtime deadlines, and placement persistence.
+- Updated planner editing, refresh and PDF coverage, map rendering, calendar coverage, and dependency notices.

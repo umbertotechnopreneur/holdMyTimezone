@@ -32,6 +32,7 @@ public sealed partial class MainWindow : Window
     private AppSettings _settings;
     private bool _applying;
     private bool _allowClose;
+    private bool? _registeredStartup;
     private bool _loaded;
     private bool _saving;
     private bool _closePromptOpen;
@@ -46,14 +47,8 @@ public sealed partial class MainWindow : Window
 
     #region Events
 
-    /// <summary>Requests the saved world clocks.</summary>
-    public event EventHandler? WorldClocksRequested;
-
-    /// <summary>Requests one of the independent astronomy widgets.</summary>
-    public event Action<string>? WorldTimeWindowRequested;
-
-    /// <summary>Requests the monthly or continuous presentation of the shared calendar window.</summary>
-    internal event Action<bool>? CalendarViewRequested;
+    /// <summary>Requests the destination selected from the launcher or notification-area menu.</summary>
+    internal event Action<WindowViewDefinition>? ViewRequested;
 
     /// <summary>Publishes committed widget preferences to the open windows.</summary>
     public event Action<AppSettings>? SettingsApplied;
@@ -96,6 +91,7 @@ public sealed partial class MainWindow : Window
         _trayIcon.ExitRequested += Tray_ExitRequested;
         _trayIcon.CommandRequested += Tray_CommandRequested;
         _trayIcon.ViewRequested += Tray_ViewRequested;
+        _trayIcon.LauncherRequested += Tray_LauncherRequested;
         _trayIcon.MenuStateProvider = CreateTrayMenuState;
         ApplySettings(settings with { UiLanguage = options.Language ?? settings.UiLanguage, Theme = options.Theme ?? settings.Theme });
     }
@@ -157,6 +153,7 @@ public sealed partial class MainWindow : Window
             else
             {
                 _applying = true;
+                _registeredStartup = startup.Value;
                 StartupToggle.IsOn = startup.Value;
                 _applying = false;
             }
@@ -175,7 +172,6 @@ public sealed partial class MainWindow : Window
         catch (Exception exception)
         {
             _ready.TrySetException(exception);
-            ApplicationErrorService.Report(exception, "LauncherStartup", _settings.UiLanguage);
         }
     }
 
@@ -190,7 +186,7 @@ public sealed partial class MainWindow : Window
         {
             _launcherColumns = columns;
             ArrangeCommands(LauncherTiles,
-                [ClocksButton, PlannerButton, MapButton, GlobeButton, CalendarButton, AgendaButton, SkyButton, MoonButton, ShowAllButton], columns);
+                [.. WindowViewCatalog.All.Select(view => GetDestinationButton(view.LabelKey)), ShowAllButton], columns);
             Grid.SetColumnSpan(ShowAllButton, columns);
         }
         var settingsColumns = args.NewSize.Width >= 560d ? 2 : 1;
@@ -202,6 +198,19 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>Rebuilds equal-width columns and places commands in row-major order.</summary>
+    private Button GetDestinationButton(string labelKey) => labelKey switch
+    {
+        "Launcher.Clocks" => ClocksButton,
+        "Planner.Title" => PlannerButton,
+        "Launcher.Map" => MapButton,
+        "Launcher.Globe" => GlobeButton,
+        "Launcher.Calendar" => CalendarButton,
+        "Launcher.Agenda" => AgendaButton,
+        "Launcher.Sky" => SkyButton,
+        "Launcher.Moon" => MoonButton,
+        _ => throw new ArgumentOutOfRangeException(nameof(labelKey))
+    };
+
     private static void ArrangeCommands(Grid grid, FrameworkElement[] commands, int columns)
     {
         grid.ColumnDefinitions.Clear();
@@ -266,7 +275,7 @@ public sealed partial class MainWindow : Window
             MainTaskbarToggle.Header = T("Options.Window.ShowInTaskbar.Header");
             ThemeCombo.Header = T("Launcher.Theme");
             LanguageCombo.Header = T("Launcher.Language");
-            StartupToggle.IsOn = settings.StartWithWindows;
+            StartupToggle.IsOn = _registeredStartup ?? settings.StartWithWindows;
             SnappingToggle.IsOn = settings.WindowSnappingEnabled;
             TitleBarToggle.IsOn = settings.AutoHideTitleBar;
             MainTaskbarToggle.IsOn = settings.MainWindowShowInTaskbar;
@@ -377,28 +386,28 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>Requests the saved world-clock window.</summary>
-    private void Clocks_Click(object sender, RoutedEventArgs args) => WorldClocksRequested?.Invoke(this, EventArgs.Empty);
+    private void Clocks_Click(object sender, RoutedEventArgs args) => ViewRequested?.Invoke(WindowViewCatalog.Get(WindowStateKeys.WorldClocks));
 
     /// <summary>Opens the availability planner directly from the launcher.</summary>
-    private void Planner_Click(object sender, RoutedEventArgs args) => WorldTimeWindowRequested?.Invoke(WindowStateKeys.AvailabilityPlanner);
+    private void Planner_Click(object sender, RoutedEventArgs args) => ViewRequested?.Invoke(WindowViewCatalog.Get(WindowStateKeys.AvailabilityPlanner));
 
     /// <summary>Requests the astronomical agenda window.</summary>
-    private void Calendar_Click(object sender, RoutedEventArgs args) => CalendarViewRequested?.Invoke(true);
+    private void Calendar_Click(object sender, RoutedEventArgs args) => ViewRequested?.Invoke(WindowViewCatalog.Get(WindowStateKeys.AstronomyAgenda, CalendarViewMode.Month));
 
     /// <summary>Opens the continuous astronomical agenda from its own launcher tile.</summary>
-    private void Agenda_Click(object sender, RoutedEventArgs args) => CalendarViewRequested?.Invoke(false);
+    private void Agenda_Click(object sender, RoutedEventArgs args) => ViewRequested?.Invoke(WindowViewCatalog.Get(WindowStateKeys.AstronomyAgenda, CalendarViewMode.Agenda));
 
     /// <summary>Requests the local sky window.</summary>
-    private void Sky_Click(object sender, RoutedEventArgs args) => WorldTimeWindowRequested?.Invoke(WindowStateKeys.LocalSky);
+    private void Sky_Click(object sender, RoutedEventArgs args) => ViewRequested?.Invoke(WindowViewCatalog.Get(WindowStateKeys.LocalSky));
 
     /// <summary>Requests the lunar phase window.</summary>
-    private void Moon_Click(object sender, RoutedEventArgs args) => WorldTimeWindowRequested?.Invoke(WindowStateKeys.LunarPhase);
+    private void Moon_Click(object sender, RoutedEventArgs args) => ViewRequested?.Invoke(WindowViewCatalog.Get(WindowStateKeys.LunarPhase));
 
     /// <summary>Requests the day-and-night map window.</summary>
-    private void Map_Click(object sender, RoutedEventArgs args) => WorldTimeWindowRequested?.Invoke(WindowStateKeys.WorldMap);
+    private void Map_Click(object sender, RoutedEventArgs args) => ViewRequested?.Invoke(WindowViewCatalog.Get(WindowStateKeys.WorldMap));
 
     /// <summary>Requests the globe window.</summary>
-    private void Globe_Click(object sender, RoutedEventArgs args) => WorldTimeWindowRequested?.Invoke(WindowStateKeys.CelestialMap);
+    private void Globe_Click(object sender, RoutedEventArgs args) => ViewRequested?.Invoke(WindowViewCatalog.Get(WindowStateKeys.CelestialMap));
 
     /// <summary>Moves the launcher into the notification area.</summary>
     private void Hide_Click(object sender, RoutedEventArgs args) => HideLauncher();
@@ -435,7 +444,21 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>Brings the open workspace windows to the foreground.</summary>
-    private async void ShowAll_Click(object sender, RoutedEventArgs args) => await RevealOpenWindowsAsync();
+    private async void ShowAll_Click(object sender, RoutedEventArgs args)
+    {
+        try
+        {
+            await RevealOpenWindowsAsync();
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            ApplicationErrorService.Record(exception, "WorkspaceReveal");
+            ShowFailure("Window.RevealFailed");
+        }
+    }
 
     /// <summary>Opens or activates the application information window.</summary>
     private void About_Click(object sender, RoutedEventArgs args) => ShowAbout();
@@ -561,6 +584,7 @@ public sealed partial class MainWindow : Window
                 ApplySettings(_settings);
                 return;
             }
+            _registeredStartup = result.Value;
             var settings = await _application.GetSettingsAsync(_lifetime.Token);
             if (!settings.Succeeded || settings.Value is null)
             {
@@ -585,7 +609,7 @@ public sealed partial class MainWindow : Window
 
     /// <summary>Builds localized notification-area commands from the current launcher state.</summary>
     private TrayIconMenuState CreateTrayMenuState() => new(T("Tray.ShowAllWindows"),
-        WindowViewCatalog.All.ToDictionary(view => view.WindowKey, view => T(view.LabelKey), StringComparer.Ordinal),
+        WindowViewCatalog.All.ToDictionary(view => view.LabelKey, view => T(view.LabelKey), StringComparer.Ordinal),
         T("Window.AppSettings"), T("MenuTitleAbout"), !_allowClose);
 
     /// <summary>Reveals application settings from any navigation surface.</summary>
@@ -597,24 +621,9 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>Opens a canonical view after the native notification-area callback returns.</summary>
-    private void Tray_ViewRequested(string windowKey) => DispatcherQueue.TryEnqueue(() =>
-    {
-        try
-        {
-            if (windowKey == WindowStateKeys.WorldClocks)
-            {
-                WorldClocksRequested?.Invoke(this, EventArgs.Empty);
-            }
-            else
-            {
-                WorldTimeWindowRequested?.Invoke(windowKey);
-            }
-        }
-        catch (Exception exception)
-        {
-            ApplicationErrorService.Report(exception, "LauncherTrayView", _settings.UiLanguage);
-        }
-    });
+    private void Tray_ViewRequested(WindowViewDefinition destination) => DispatcherQueue.TryEnqueue(() => ViewRequested?.Invoke(destination));
+
+    private void Tray_LauncherRequested() => DispatcherQueue.TryEnqueue(ShowLauncher);
 
     /// <summary>Marshals a notification-area exit request onto the UI dispatcher.</summary>
     private void Tray_ExitRequested(object? sender, EventArgs args) => DispatcherQueue.TryEnqueue(async () => await ConfirmExitAsync());
@@ -651,14 +660,16 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>Creates the information window once and activates the existing instance thereafter.</summary>
-    private void ShowAbout()
+    internal void ShowAbout(bool activate = true, bool showLicenses = false)
     {
         if (_about is null)
         {
             _about = new AboutWindow(_application, _settings.Theme, _settings.UiLanguage, _appWindow, WinRT.Interop.WindowNative.GetWindowHandle(this));
             _about.Closed += About_Closed;
         }
-        _about.Activate();
+        if (activate) WindowPlacementService.ActivateExisting(_about);
+        else if (!_about.AppWindow.IsVisible) _about.AppWindow.Show(activateWindow: false);
+        if (showLicenses) _about.ShowLicenses(activate);
     }
 
     /// <summary>Detaches the closed information window so the next request creates a new instance.</summary>
@@ -674,16 +685,24 @@ public sealed partial class MainWindow : Window
     /// <summary>Presents a localized failure in the window's existing notification surface.</summary>
     private void ShowFailure(string key)
     {
+        if (_lifetime.IsCancellationRequested || key == "OperationCancelled")
+        {
+            return;
+        }
+
         StatusBar.Severity = InfoBarSeverity.Error;
-        StatusBar.Message = T(key);
+        StatusBar.Title = "";
+        StatusBar.Message = _strings.TranslateOperationMessage(key);
         StatusBar.IsOpen = true;
     }
 
-    /// <summary>Reveals the launcher and explains why the clock window could not open.</summary>
-    internal void ShowWorldClockOpenFailure()
+    /// <summary>Identifies a failed destination without activating the launcher.</summary>
+    internal void ShowWindowOpenFailure(string title, string message)
     {
-        ShowLauncher();
-        ShowFailure("WorldClock.CatalogUnavailable");
+        StatusBar.Title = title;
+        StatusBar.Message = message;
+        StatusBar.Severity = InfoBarSeverity.Error;
+        StatusBar.IsOpen = true;
     }
 
     /// <summary>Registers the launcher handle and localized commands with the tray service.</summary>
@@ -699,14 +718,6 @@ public sealed partial class MainWindow : Window
         Activate();
     }
 
-    /// <summary>Initializes the native window before hiding it in the notification area.</summary>
-    internal void StartMinimizedToNotificationArea()
-    {
-        Activate();
-        HideLauncher();
-    }
-
-    /// <summary>Hides the launcher through the tray service and restores it if that operation fails.</summary>
     private void HideLauncher()
     {
         try
@@ -777,6 +788,7 @@ public sealed partial class MainWindow : Window
         _trayIcon.ExitRequested -= Tray_ExitRequested;
         _trayIcon.CommandRequested -= Tray_CommandRequested;
         _trayIcon.ViewRequested -= Tray_ViewRequested;
+        _trayIcon.LauncherRequested -= Tray_LauncherRequested;
         _trayIcon.MenuStateProvider = null;
         _trayIcon.Dispose();
         _titleBar.Dispose();

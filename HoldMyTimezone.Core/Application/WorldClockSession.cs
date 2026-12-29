@@ -184,6 +184,20 @@ public sealed class WorldClockSession(IHoldMyTimezoneApplication application)
         OperationResult<WorldClockSnapshot> result;
         try
         {
+            if (request is null && Snapshot is null)
+            {
+                var local = await application.GetCelestialReferenceAsync(cancellationToken);
+                if (version != _projectionVersion || cancellationToken.IsCancellationRequested)
+                {
+                    return null;
+                }
+
+                if (local.Succeeded && local.Value is { } initial)
+                {
+                    Apply(initial, initial.Clocks.FirstOrDefault(), updateSettings);
+                }
+            }
+
             result = request is not null
                 ? await application.ConvertWorldClocksAsync(request, cancellationToken)
                 : await application.GetWorldClocksAsync(cancellationToken);

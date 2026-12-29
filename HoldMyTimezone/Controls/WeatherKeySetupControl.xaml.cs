@@ -87,14 +87,14 @@ public sealed partial class WeatherKeySetupControl : UserControl
                 KeyBox.Password = "";
                 _saved = true;
                 StatusBar.Severity = InfoBarSeverity.Success;
-                StatusBar.Message = _strings.Translate(result.MessageKey);
+                StatusBar.Message = _strings.TranslateOperationMessage(result.MessageKey);
                 StatusBar.IsOpen = true;
                 Saved?.Invoke();
             }
             else
             {
                 StatusBar.Severity = InfoBarSeverity.Error;
-                StatusBar.Message = _strings.Translate(result.MessageKey);
+                StatusBar.Message = _strings.TranslateOperationMessage(result.MessageKey);
                 StatusBar.IsOpen = true;
             }
         }
@@ -126,7 +126,7 @@ public sealed partial class WeatherKeySetupControl : UserControl
             if (!result.Succeeded)
             {
                 StatusBar.Severity = InfoBarSeverity.Error;
-                StatusBar.Message = _strings.Translate(result.MessageKey);
+                StatusBar.Message = _strings.TranslateOperationMessage(result.MessageKey);
                 StatusBar.IsOpen = true;
             }
         }

@@ -85,11 +85,6 @@ internal sealed class OpenWindowVisibilityService(IOpenWindowVisibilityInterop? 
             {
                 if (!peer.Visible || peer.Minimized)
                 {
-                    if (request.VisiblePeersOnly)
-                    {
-                        continue;
-                    }
-
                     if (!CanReveal(request.MainWindowHandle, main.Identity))
                     {
                         break;
@@ -104,7 +99,7 @@ internal sealed class OpenWindowVisibilityService(IOpenWindowVisibilityInterop? 
                 }
 
                 // Existing always-on-top choices keep their own band; ordinary peers stay below the foreground window.
-                _interop.PlaceWithoutActivation(handle, insertAfter, preserveZOrder: peer.Topmost, showWindow: !request.VisiblePeersOnly);
+                _interop.PlaceWithoutActivation(handle, insertAfter, preserveZOrder: peer.Topmost);
                 if (!peer.Topmost)
                 {
                     insertAfter = handle;
@@ -161,7 +156,7 @@ internal interface IOpenWindowVisibilityInterop
     /// <summary>Shows a hidden window or restores a minimized window without activating it.</summary>
     void ShowWithoutActivation(long handle, bool minimized);
     /// <summary>Raises a peer without activation, movement, resizing, or changing an existing topmost preference.</summary>
-    void PlaceWithoutActivation(long handle, long insertAfter, bool preserveZOrder, bool showWindow);
+    void PlaceWithoutActivation(long handle, long insertAfter, bool preserveZOrder);
 
     #endregion
 
@@ -238,14 +233,10 @@ internal sealed class NativeOpenWindowVisibilityInterop : IOpenWindowVisibilityI
     }
 
     /// <inheritdoc />
-    public void PlaceWithoutActivation(long handle, long insertAfter, bool preserveZOrder, bool showWindow)
+    public void PlaceWithoutActivation(long handle, long insertAfter, bool preserveZOrder)
     {
         // Asynchronous positioning avoids blocking the UI thread when this facade is served through IPC.
-        var flags = SwpNoMove | SwpNoSize | SwpNoActivate | SwpNoOwnerZOrder | SwpAsyncWindowPos;
-        if (showWindow)
-        {
-            flags |= SwpShowWindow;
-        }
+        var flags = SwpNoMove | SwpNoSize | SwpNoActivate | SwpNoOwnerZOrder | SwpAsyncWindowPos | SwpShowWindow;
         if (preserveZOrder)
         {
             flags |= SwpNoZOrder;

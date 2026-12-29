@@ -160,8 +160,8 @@ internal sealed partial class WorldClockCityPickerDialogWindow : Window
             // Size and center over the launcher before the native window becomes visible.
             _placement.ApplyDefaultSize(RootGrid);
             _placement.CenterOnOwner(RootGrid);
+            WindowInteropService.MakeTopmostWithoutActivation(_windowHandle);
         }
-        WindowInteropService.MakeTopmostWithoutActivation(_windowHandle);
         Activate();
         return _completion.Task;
     }

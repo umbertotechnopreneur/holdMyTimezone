@@ -399,6 +399,12 @@ public sealed class AvailabilityPlannerControl : UserControl
         else _selection.Text = "";
     }
 
+    internal void UpdateNow(AvailabilityPlannerSnapshot snapshot)
+    {
+        _snapshot = snapshot;
+        _timeline.UpdateNow(snapshot.NowUtc);
+    }
+
     private void ReferenceChanged()
     {
         // Only user edits publish input. Requests and refreshes use the session model.

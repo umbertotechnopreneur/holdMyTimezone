@@ -43,8 +43,9 @@ public partial class App : Microsoft.UI.Xaml.Application
     private bool _worldMapWindowOpening;
     private bool _lunarPhaseWindowOpening;
     private bool _uiStarting;
+    private bool _workspacePreparing;
+    private bool _workspaceRestored;
     private bool _showMainWindowWhenUiReady;
-    private bool _workspaceRevealFailureReported;
     private string _uiLanguage = "system";
     private AppSettings _committedSettings = new();
     private int _shutdownStarted;
@@ -64,7 +65,6 @@ public partial class App : Microsoft.UI.Xaml.Application
         InitializeComponent();
         WindowPlacementService.PersistenceFailed += WindowPlacementService_PersistenceFailed;
         WindowPlacementService.SnappingFailed += WindowPlacementService_SnappingFailed;
-        WindowPlacementService.WorkspaceWindowActivated += QueueWorkspaceReveal;
     }
 
     #endregion
@@ -74,8 +74,8 @@ public partial class App : Microsoft.UI.Xaml.Application
     /// <summary>Reports an unhandled UI exception through the durable application error service.</summary>
     private void Application_UnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs args)
     {
-        args.Handled = true;
-        ApplicationErrorService.Report(args.Exception, "WinUI", _uiLanguage);
+        // The window state is unknown after an exception escapes an event handler.
+        ApplicationErrorService.ReportFatal(args.Exception, "WinUI", _uiLanguage);
     }
 
     /// <summary>Starts the desktop workspace after parsing launch or Windows sign-in activation.</summary>
@@ -114,6 +114,7 @@ public partial class App : Microsoft.UI.Xaml.Application
             if (!options.StartWithWindows && options.Mode != LaunchMode.Background)
             {
                 _window.ShowLauncher();
+                await PrepareWorkspaceAsync(_window);
             }
             return;
         }
@@ -136,21 +137,16 @@ public partial class App : Microsoft.UI.Xaml.Application
             ApplyTitleBarSettings(settings);
             var tray = new TrayIconService(_services.GetRequiredService<ILoggerFactory>().CreateLogger<TrayIconService>());
             _window = new MainWindow(application, options, settings, _dialogs, tray,
-                Path.Combine(AppContext.BaseDirectory, "Assets", "HoldMyTimezoneIcon.ico"), GetWorkspacePeerHandles);
+                Path.Combine(AppContext.BaseDirectory, "Assets", "HoldMyTimezoneIcon.ico"), WindowPlacementService.GetOpenPeerWindowHandles);
             _window.SettingsApplied += ApplyCommittedSettings;
             _window.WeatherConfigurationChanged += RefreshWeatherWindows;
-            _window.WorldClocksRequested += MainWindow_WorldClocksRequested;
-            _window.WorldTimeWindowRequested += OpenAstronomyWindowFromMenu;
-            _window.CalendarViewRequested += MainWindow_CalendarViewRequested;
+            _window.ViewRequested += destination => OpenWorkspaceView(destination, _window);
             _window.ExitRequested += MainWindow_ExitRequested;
+            _window.Activated += Launcher_Activated;
             try
             {
                 _window.EnsureNotificationAreaIcon();
-                if ((options.StartWithWindows || options.Mode == LaunchMode.Background) && !_showMainWindowWhenUiReady)
-                {
-                    _window.StartMinimizedToNotificationArea();
-                }
-                else
+                if ((!options.StartWithWindows && options.Mode != LaunchMode.Background) || _showMainWindowWhenUiReady)
                 {
                     _window.ShowLauncher();
                 }
@@ -160,44 +156,6 @@ public partial class App : Microsoft.UI.Xaml.Application
                 _window.Activate();
                 ApplicationErrorService.Report(exception, "LauncherTray", _uiLanguage);
             }
-            _showMainWindowWhenUiReady = false;
-            await _window.WaitForWorkspaceReadyAsync();
-            if (!settings.WelcomeCompleted)
-            {
-                _window.ShowLauncher();
-                var catalog = await application.GetWorldClockCityCatalogAsync(CancellationToken.None);
-                if (!catalog.Succeeded || catalog.Value is null)
-                {
-                    throw new InvalidOperationException("The offline city catalog is unavailable for welcome.");
-                }
-                if (!await _dialogs.ShowWelcomeAsync(application, _window, catalog.Value, new LocalizationService(_uiLanguage)))
-                {
-                    return;
-                }
-                settings = (await application.GetSettingsAsync(CancellationToken.None)).Value
-                    ?? throw new InvalidOperationException("Home-city preferences could not be loaded.");
-                await _window.ApplyExternalSettingsAsync(settings);
-            }
-            foreach (var key in WorkspaceWindowState.GetWindowsToRestore(settings.WindowOpenStates))
-            {
-                if (Volatile.Read(ref _shutdownStarted) != 0)
-                {
-                    break;
-                }
-                switch (key)
-                {
-                    case WindowStateKeys.WorldClocks: await ShowWorldClockWindowAsync(application); break;
-                    case WindowStateKeys.AvailabilityPlanner: await ShowAvailabilityPlannerAsync(); break;
-                    case WindowStateKeys.WorldMap: await ShowAstronomyWindowAsync(false); break;
-                    case WindowStateKeys.LunarPhase: await ShowAstronomyWindowAsync(true); break;
-                    case WindowStateKeys.LocalSky:
-                    case WindowStateKeys.AstronomyAgenda:
-                    case WindowStateKeys.CelestialMap: await ShowCelestialWindowAsync(key); break;
-                }
-            }
-        }
-        catch (OperationCanceledException) when (Volatile.Read(ref _shutdownStarted) != 0)
-        {
         }
         catch (Exception exception)
         {
@@ -205,7 +163,77 @@ public partial class App : Microsoft.UI.Xaml.Application
         }
         finally
         {
+            _showMainWindowWhenUiReady = false;
             _uiStarting = false;
+        }
+    }
+
+    /// <summary>Completes onboarding and restores the session after the launcher receives focus.</summary>
+    private async void Launcher_Activated(object sender, WindowActivatedEventArgs args)
+    {
+        if (args.WindowActivationState != WindowActivationState.Deactivated && sender is MainWindow launcher)
+        {
+            await PrepareWorkspaceAsync(launcher);
+        }
+    }
+
+    private async Task PrepareWorkspaceAsync(MainWindow launcher)
+    {
+        if (_workspacePreparing || _workspaceRestored || Volatile.Read(ref _shutdownStarted) != 0 ||
+            _applicationFacade is not { } application)
+        {
+            return;
+        }
+
+        _workspacePreparing = true;
+        var cancellationToken = _worldClockLifetime.Token;
+        try
+        {
+            await launcher.WaitForWorkspaceReadyAsync();
+            cancellationToken.ThrowIfCancellationRequested();
+            var settings = (await application.GetSettingsAsync(cancellationToken)).Value
+                ?? throw new InvalidOperationException("Workspace preferences are unavailable.");
+            if (!settings.WelcomeCompleted)
+            {
+                var catalog = await application.GetWorldClockCityCatalogAsync(cancellationToken);
+                if (!catalog.Succeeded || catalog.Value is null)
+                {
+                    throw new InvalidOperationException("The offline city catalog is unavailable for welcome.");
+                }
+                if (!await _dialogs.ShowWelcomeAsync(application, launcher, catalog.Value, new LocalizationService(_uiLanguage)))
+                {
+                    return;
+                }
+                settings = (await application.GetSettingsAsync(cancellationToken)).Value
+                    ?? throw new InvalidOperationException("Home-city preferences could not be loaded.");
+                await launcher.ApplyExternalSettingsAsync(settings);
+            }
+            _workspaceRestored = true;
+            var restoreKeys = WorkspaceWindowState.GetWindowsToRestore(settings.WindowOpenStates);
+            foreach (var key in restoreKeys)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (key == WindowStateKeys.About)
+                {
+                    launcher.ShowAbout(activate: false, showLicenses: restoreKeys.Contains(WindowStateKeys.Licenses));
+                }
+                else if (key is not (WindowStateKeys.Main or WindowStateKeys.Licenses))
+                {
+                    await RouteWorkspaceViewAsync(WindowViewCatalog.Get(key) with { CalendarMode = CalendarViewMode.Default },
+                        launcher, activate: false);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || Volatile.Read(ref _shutdownStarted) != 0)
+        {
+        }
+        catch (Exception exception)
+        {
+            ApplicationErrorService.Report(exception, "WorkspaceRestore", _uiLanguage);
+        }
+        finally
+        {
+            _workspacePreparing = false;
         }
     }
 
@@ -233,7 +261,8 @@ public partial class App : Microsoft.UI.Xaml.Application
             _runtimeHost = host;
             return _applicationFacade = host.Application;
         }
-        _ = host.DisposeAsync();
+        // A host that did not acquire the lease has no server or application to drain.
+        host.DisposeAsync().GetAwaiter().GetResult();
         return _applicationFacade = new RuntimeClient(installation, TimeSpan.FromSeconds(5), factory.CreateLogger<RuntimeClient>());
     }
 
@@ -249,20 +278,43 @@ public partial class App : Microsoft.UI.Xaml.Application
         }
         try
         {
-            // Save open widget visibility before closing native windows for process shutdown.
             await WindowPlacementService.PrepareForShutdownAsync();
-            _worldClockLifetime.Cancel();
-            _dialogs.CloseActive();
-            _worldClockOptionsWindow?.Close();
-            foreach (var window in _celestialWindows.Values.ToArray())
+        }
+        catch (Exception exception)
+        {
+            Interlocked.Exchange(ref _shutdownStarted, 0);
+            ApplicationErrorService.Report(exception, "WidgetShutdownPreparation", _uiLanguage);
+            return;
+        }
+
+        Exception? firstFailure = null;
+        void RunCleanup(Action cleanup)
+        {
+            try
             {
-                window.CloseForShutdown();
+                cleanup();
             }
-            _worldMapWindow?.CloseForShutdown();
-            _lunarPhaseWindow?.CloseForShutdown();
-            _worldClockWindow?.CloseForShutdown();
-            _availabilityPlannerWindow?.CloseForShutdown();
-            _window?.CloseForShutdown();
+            catch (Exception exception)
+            {
+                firstFailure ??= exception;
+            }
+        }
+
+        RunCleanup(() => _worldClockLifetime.Cancel());
+        RunCleanup(_dialogs.CloseActive);
+        RunCleanup(() => _worldClockOptionsWindow?.Close());
+        foreach (var window in _celestialWindows.Values.ToArray())
+        {
+            RunCleanup(window.CloseForShutdown);
+        }
+
+        RunCleanup(() => _worldMapWindow?.CloseForShutdown());
+        RunCleanup(() => _lunarPhaseWindow?.CloseForShutdown());
+        RunCleanup(() => _worldClockWindow?.CloseForShutdown());
+        RunCleanup(() => _availabilityPlannerWindow?.CloseForShutdown());
+        RunCleanup(() => _window?.CloseForShutdown());
+        try
+        {
             if (_runtimeHost is not null)
             {
                 await _runtimeHost.DisposeAsync();
@@ -271,17 +323,29 @@ public partial class App : Microsoft.UI.Xaml.Application
             {
                 await _applicationFacade.DisposeAsync();
             }
-            WindowPlacementService.PersistenceFailed -= WindowPlacementService_PersistenceFailed;
-            WindowPlacementService.SnappingFailed -= WindowPlacementService_SnappingFailed;
-            WindowPlacementService.WorkspaceWindowActivated -= QueueWorkspaceReveal;
-            await LoggingBootstrapper.ShutdownAsync(_services);
-            Exit();
         }
         catch (Exception exception)
         {
-            Interlocked.Exchange(ref _shutdownStarted, 0);
-            ApplicationErrorService.Report(exception, "WidgetShutdown", _uiLanguage);
+            firstFailure ??= exception;
         }
+
+        WindowPlacementService.PersistenceFailed -= WindowPlacementService_PersistenceFailed;
+        WindowPlacementService.SnappingFailed -= WindowPlacementService_SnappingFailed;
+        try
+        {
+            await LoggingBootstrapper.ShutdownAsync(_services);
+        }
+        catch (Exception exception)
+        {
+            firstFailure ??= exception;
+        }
+
+        if (firstFailure is not null)
+        {
+            ApplicationErrorService.Report(firstFailure, "WidgetShutdown", _uiLanguage);
+        }
+
+        Exit();
     }
 
 
@@ -300,18 +364,30 @@ public partial class App : Microsoft.UI.Xaml.Application
     }
 
 
-    /// <summary>Opens the saved clock workspace in response to the launcher.</summary>
-    private async void MainWindow_WorldClocksRequested(object? sender, EventArgs eventArgs) =>
-        await ShowWorldClockWindowAsync(StartOrConnectRuntime());
 
 
+
+    /// <summary>Shows a restored widget without taking foreground focus from the launcher.</summary>
+    private static void PresentWorkspaceWindow(Window window, bool activate)
+    {
+        if (activate)
+        {
+            window.Activate();
+            return;
+        }
+
+        window.AppWindow.Show(activateWindow: false);
+    }
 
     /// <summary>Creates or activates the clock window while coordinating its opening state.</summary>
-    private async Task ShowWorldClockWindowAsync(IHoldMyTimezoneApplication application)
+    private async Task ShowWorldClockWindowAsync(IHoldMyTimezoneApplication application, bool activate = true, Window? owner = null)
     {
         if (_worldClockWindow is not null)
         {
-            WindowPlacementService.ActivateExisting(_worldClockWindow);
+            if (activate)
+            {
+                WindowPlacementService.ActivateExisting(_worldClockWindow);
+            }
             return;
         }
 
@@ -321,6 +397,7 @@ public partial class App : Microsoft.UI.Xaml.Application
         }
 
         _worldClockWindowOpening = true;
+        WorldClockWindow? created = null;
         try
         {
             var settings = await application.GetSettingsAsync(CancellationToken.None);
@@ -332,28 +409,31 @@ public partial class App : Microsoft.UI.Xaml.Application
             if (!settings.Succeeded || settings.Value is null)
             {
                 _logger.LogWarning("World-clock window settings could not be loaded. Code={Code}", settings.Code);
-                _window.ShowWorldClockOpenFailure();
+                await ShowWindowOpenFailureAsync(owner, "Launcher.Clocks");
                 return;
             }
 
-            _worldClockWindow = new WorldClockWindow(application, _dialogs, settings.Value,
+            created = new WorldClockWindow(application, _dialogs, settings.Value,
                 GetWorldClockSession(application), _worldClockLifetime.Token);
+            _worldClockWindow = created;
             _worldClockWindow.ConfigurationRequested += ShowWorldClockOptions;
             _worldClockWindow.AddCityRequested += ShowClockCityPicker;
-            _worldClockWindow.WorldMapRequested += WorldClockWindow_WorldMapRequested;
-            _worldClockWindow.LunarPhaseRequested += WorldClockWindow_LunarPhaseRequested;
             _worldClockWindow.CelestialWindowRequested += WorldClockWindow_CelestialWindowRequested;
             _worldClockWindow.Closed += WorldClockWindow_Closed;
             AttachAstronomyContextMenu(_worldClockWindow, WindowStateKeys.WorldClocks);
-            _worldClockWindow.Activate();
+            PresentWorkspaceWindow(_worldClockWindow, activate);
         }
         catch (Exception exception)
         {
             _logger.LogError(exception, "World-clock window could not be opened.");
-            _worldClockWindow = null;
+            if (created is not null)
+            {
+                _worldClockWindow = null;
+                CloseFailedWindow(created.CloseAfterFailedOpening);
+            }
             if (_window is not null && Volatile.Read(ref _shutdownStarted) == 0)
             {
-                _window.ShowWorldClockOpenFailure();
+                await ShowWindowOpenFailureAsync(owner, "Launcher.Clocks");
             }
         }
         finally
@@ -436,66 +516,6 @@ public partial class App : Microsoft.UI.Xaml.Application
     }
 
 
-    /// <summary>Collects live workspace windows, including the shared clock options.</summary>
-    private IReadOnlyList<long> GetWorkspacePeerHandles(long foregroundHandle)
-    {
-        var peers = WindowPlacementService.GetOpenPeerWindowHandles(foregroundHandle);
-        if (_worldClockOptionsWindow is { } options)
-        {
-            var optionsHandle = WinRT.Interop.WindowNative.GetWindowHandle(options).ToInt64();
-            if (optionsHandle != 0 && optionsHandle != foregroundHandle)
-            {
-                return [.. peers, optionsHandle];
-            }
-        }
-
-        return peers;
-    }
-
-    /// <summary>Raises visible peers after Windows has activated the selected workspace window.</summary>
-    private void QueueWorkspaceReveal(long foregroundHandle) => _dispatcherQueue.TryEnqueue(async () =>
-    {
-        if (Volatile.Read(ref _shutdownStarted) != 0 || _applicationFacade is not { } application)
-        {
-            return;
-        }
-
-        try
-        {
-            var peers = GetWorkspacePeerHandles(foregroundHandle);
-            if (peers.Count == 0)
-            {
-                return;
-            }
-
-            // Core confirms the selected window still owns the foreground and raises peers without giving them focus.
-            var request = new WindowRevealRequest(foregroundHandle, peers) { VisiblePeersOnly = true };
-            var result = await application.RevealOpenWindowsAsync(request, _worldClockLifetime.Token);
-            if (!result.Succeeded && !_worldClockLifetime.IsCancellationRequested)
-            {
-                throw new InvalidOperationException($"The workspace windows could not be raised ({result.Code}).");
-            }
-
-            if (result.Succeeded && result.Value > 0)
-            {
-                _workspaceRevealFailureReported = false;
-            }
-        }
-        catch (OperationCanceledException) when (_worldClockLifetime.IsCancellationRequested) { }
-        catch (Exception exception)
-        {
-            // Dismissing an error can reactivate a workspace window and trigger another reveal.
-            if (_workspaceRevealFailureReported)
-            {
-                ApplicationErrorService.Record(exception, "WorkspaceActivation");
-                return;
-            }
-
-            _workspaceRevealFailureReported = true;
-            ApplicationErrorService.Report(exception, "WorkspaceActivation", _uiLanguage);
-        }
-    });
-
     /// <summary>Reports a native window-snapping failure through the application error surface.</summary>
     private async Task WindowPlacementService_SnappingFailed(Window owner, Exception exception)
     {
@@ -529,15 +549,6 @@ public partial class App : Microsoft.UI.Xaml.Application
     }
 
 
-    /// <summary>Opens the map requested by the clock window.</summary>
-    private async void WorldClockWindow_WorldMapRequested(object? sender, EventArgs args) =>
-        await ShowAstronomyWindowAsync(isLunarPhase: false);
-
-
-    /// <summary>Opens the lunar phase surface requested by the clock window.</summary>
-    private async void WorldClockWindow_LunarPhaseRequested(object? sender, EventArgs args) =>
-        await ShowAstronomyWindowAsync(isLunarPhase: true);
-
 
     /// <summary>Creates the process-wide clock session independently of its windows.</summary>
     private WorldClockSession GetWorldClockSession(IHoldMyTimezoneApplication application)
@@ -566,7 +577,7 @@ public partial class App : Microsoft.UI.Xaml.Application
 
 
     /// <summary>Opens the requested astronomy surface from the clock window.</summary>
-    private async void WorldClockWindow_CelestialWindowRequested(string key) => await ShowCelestialWindowAsync(key);
+    private void WorldClockWindow_CelestialWindowRequested(WindowViewDefinition destination) => OpenWorkspaceView(destination, _worldClockWindow);
 
 
     /// <summary>Attaches the shared astronomy menu to a window and binds it to that window's settings key.</summary>
@@ -576,7 +587,7 @@ public partial class App : Microsoft.UI.Xaml.Application
     {
         var menu = AstronomyWindowMenu.Create(
             () => new LocalizationService(_uiLanguage),
-            OpenAstronomyWindowFromMenu,
+            destination => OpenWorkspaceView(destination, window),
             windowKey,
             () => _window?.ShowLauncher(),
             () => WindowAppearanceSettings.Get(_committedSettings, windowKey),
@@ -609,7 +620,7 @@ public partial class App : Microsoft.UI.Xaml.Application
                 {
                     var strings = new LocalizationService(_uiLanguage);
                     await _dialogs.ShowInformativeAsync(owner, DialogRequest.Informative(
-                        strings.Translate("WorldClock.ErrorTitle"), strings.Translate(result.MessageKey), strings.Translate("Dialog.Ok")));
+                        strings.Translate("WorldClock.ErrorTitle"), strings.TranslateOperationMessage(result.MessageKey), strings.Translate("Dialog.Ok")));
                 }
                 return false;
             }
@@ -623,45 +634,94 @@ public partial class App : Microsoft.UI.Xaml.Application
         }
     }
 
-    /// <summary>Routes a menu selection to the corresponding astronomy window.</summary>
-    private async void OpenAstronomyWindowFromMenu(string key)
+    /// <summary>Routes launcher, tray and widget requests through the same destination contract.</summary>
+    private async void OpenWorkspaceView(WindowViewDefinition destination, Window? owner)
     {
-        if (key == WindowStateKeys.WorldClocks)
+        try
         {
-            await ShowWorldClockWindowAsync(StartOrConnectRuntime());
+            await RouteWorkspaceViewAsync(destination, owner, activate: true);
         }
-        else if (key == WindowStateKeys.WorldMap)
+        catch (Exception exception)
         {
-            await ShowAstronomyWindowAsync(isLunarPhase: false);
-        }
-        else if (key == WindowStateKeys.LunarPhase)
-        {
-            await ShowAstronomyWindowAsync(isLunarPhase: true);
-        }
-        else
-        {
-            await ShowCelestialWindowAsync(key);
+            ApplicationErrorService.Record(exception, "WorkspaceNavigation");
+            await ShowWindowOpenFailureAsync(owner, destination.LabelKey);
         }
     }
 
+    private Task RouteWorkspaceViewAsync(WindowViewDefinition destination, Window? owner, bool activate)
+    {
+        if (destination.CalendarMode != CalendarViewMode.Default)
+        {
+            _requestedCalendarMonthView = destination.CalendarMode == CalendarViewMode.Month;
+        }
+
+        return destination.WindowKey switch
+        {
+            WindowStateKeys.WorldClocks => ShowWorldClockWindowAsync(StartOrConnectRuntime(), activate, owner),
+            WindowStateKeys.WorldMap => ShowAstronomyWindowAsync(false, activate, owner),
+            WindowStateKeys.LunarPhase => ShowAstronomyWindowAsync(true, activate, owner),
+            WindowStateKeys.AvailabilityPlanner => ShowAvailabilityPlannerAsync(activate, owner),
+            _ => ShowCelestialWindowAsync(destination.WindowKey, activate, owner)
+        };
+    }
+
+
+    private async Task ShowWindowOpenFailureAsync(Window? owner, string labelKey)
+    {
+        var strings = new LocalizationService(_uiLanguage);
+        var title = strings.Translate(labelKey);
+        var message = strings.Translate("Operations.Status.Failed.Title");
+        if (owner is not null && !ReferenceEquals(owner, _window) && owner.Content is FrameworkElement { IsLoaded: true })
+        {
+            try
+            {
+                await _dialogs.ShowInformativeAsync(owner, DialogRequest.Informative(title, message, strings.Translate("Dialog.Ok")));
+            }
+            catch (Exception exception)
+            {
+                ApplicationErrorService.Record(exception, "WindowOpeningFeedback");
+                _window?.ShowWindowOpenFailure(title, message);
+            }
+        }
+        else
+        {
+            _window?.ShowWindowOpenFailure(title, message);
+        }
+    }
+
+    private static void CloseFailedWindow(Action close)
+    {
+        try
+        {
+            close();
+        }
+        catch (Exception exception)
+        {
+            ApplicationErrorService.Record(exception, "FailedWindowClose");
+        }
+    }
 
     /// <summary>Opens one reusable planner surface through the shared runtime.</summary>
-    private async Task ShowAvailabilityPlannerAsync()
+    private async Task ShowAvailabilityPlannerAsync(bool activate = true, Window? owner = null)
     {
         if (_availabilityPlannerWindow is not null)
         {
-            WindowPlacementService.ActivateExisting(_availabilityPlannerWindow);
+            if (activate)
+            {
+                WindowPlacementService.ActivateExisting(_availabilityPlannerWindow);
+            }
             return;
         }
         if (_availabilityPlannerOpening) return;
         _availabilityPlannerOpening = true;
+        AvailabilityPlannerWindow? created = null;
         try
         {
             var application = StartOrConnectRuntime();
             var settings = await application.GetSettingsAsync(CancellationToken.None);
             if (Volatile.Read(ref _shutdownStarted) != 0) return;
             if (!settings.Succeeded || settings.Value is null) throw new InvalidOperationException("Planner settings are unavailable.");
-            var created = new AvailabilityPlannerWindow(application, settings.Value);
+            created = new AvailabilityPlannerWindow(application, settings.Value);
             created.WeatherSettingsRequested += ShowWeatherSettings;
             created.OpenClocksRequested += ShowWorldClockOptions;
             created.SettingsSaved += SettingsSaved;
@@ -674,11 +734,18 @@ public partial class App : Microsoft.UI.Xaml.Application
                 created.SettingsSaved -= SettingsSaved;
                 if (ReferenceEquals(sender, _availabilityPlannerWindow)) _availabilityPlannerWindow = null;
             };
-            created.Activate();
+            PresentWorkspaceWindow(created, activate);
         }
         catch (Exception error)
         {
-            ApplicationErrorService.Report(error, "AvailabilityPlannerOpening", _uiLanguage);
+            ApplicationErrorService.Record(error, "AvailabilityPlannerOpening");
+            if (created is not null)
+            {
+                _availabilityPlannerWindow = null;
+                CloseFailedWindow(created.CloseAfterFailedOpening);
+            }
+
+            await ShowWindowOpenFailureAsync(owner, "Planner.Title");
         }
         finally { _availabilityPlannerOpening = false; }
     }
@@ -710,10 +777,8 @@ public partial class App : Microsoft.UI.Xaml.Application
             created.AddCityRequested += ShowClockCityPicker;
             created.SettingsSaved += SettingsSaved;
             created.WeatherSettingsRequested += ShowWeatherSettings;
-            created.Activated += ClockOptions_Activated;
             created.Closed += (_, _) =>
             {
-                created.Activated -= ClockOptions_Activated;
                 if (_worldClockOptionsOwner is { } owner)
                 {
                     owner.Closed -= ClockOptionsOwner_Closed;
@@ -730,15 +795,6 @@ public partial class App : Microsoft.UI.Xaml.Application
         {
             created?.Close();
             ApplicationErrorService.Report(error, "WorldClockOptionsOpening", _uiLanguage);
-        }
-    }
-
-    /// <summary>Raises the workspace when the owned clock options receive focus.</summary>
-    private void ClockOptions_Activated(object sender, WindowActivatedEventArgs args)
-    {
-        if (args.WindowActivationState != WindowActivationState.Deactivated && sender is Window window)
-        {
-            QueueWorkspaceReveal(WinRT.Interop.WindowNative.GetWindowHandle(window).ToInt64());
         }
     }
 
@@ -838,9 +894,19 @@ public partial class App : Microsoft.UI.Xaml.Application
     /// <summary>Refreshes the planner after the shared city selection changes.</summary>
     private async void RefreshPlannerCities(WorldClockSnapshot snapshot)
     {
-        if (_availabilityPlannerWindow is { } planner)
+        try
         {
-            await planner.RefreshCitiesAsync(snapshot);
+            if (_availabilityPlannerWindow is { } planner)
+            {
+                await planner.RefreshCitiesAsync(snapshot);
+            }
+        }
+        catch (OperationCanceledException) when (_worldClockLifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            ApplicationErrorService.Report(exception, "PlannerCityRefresh", _uiLanguage);
         }
     }
 
@@ -873,20 +939,13 @@ public partial class App : Microsoft.UI.Xaml.Application
         catch (Exception error) { ApplicationErrorService.Report(error, "WeatherRefresh", _uiLanguage); }
     }
 
-    /// <summary>Opens the calendar in the presentation requested by its launcher tile.</summary>
-    private async void MainWindow_CalendarViewRequested(bool showMonth)
-    {
-        // A click while settings load replaces the pending presentation for the same window.
-        _requestedCalendarMonthView = showMonth;
-        await ShowCelestialWindowAsync(WindowStateKeys.AstronomyAgenda);
-    }
 
     /// <summary>Creates or activates the requested celestial surface.</summary>
-    private async Task ShowCelestialWindowAsync(string key)
+    private async Task ShowCelestialWindowAsync(string key, bool activate = true, Window? owner = null)
     {
         if (key == WindowStateKeys.AvailabilityPlanner)
         {
-            await ShowAvailabilityPlannerAsync();
+            await ShowAvailabilityPlannerAsync(activate, owner);
             return;
         }
         if (!_celestialWindowsOpening.Add(key))
@@ -899,7 +958,10 @@ public partial class App : Microsoft.UI.Xaml.Application
             if (_celestialWindows.TryGetValue(key, out var existing))
             {
                 SelectRequestedCalendarView(existing);
-                WindowPlacementService.ActivateExisting(existing);
+                if (activate)
+                {
+                    WindowPlacementService.ActivateExisting(existing);
+                }
                 return;
             }
 
@@ -931,7 +993,7 @@ public partial class App : Microsoft.UI.Xaml.Application
             {
                 created.ApplySnapshot(snapshot, _worldClockSession.IsLive);
             }
-            created.Activate();
+            PresentWorkspaceWindow(created, activate);
         }
         catch (Exception exception)
         {
@@ -951,7 +1013,7 @@ public partial class App : Microsoft.UI.Xaml.Application
             }
             if (_window is not null && Volatile.Read(ref _shutdownStarted) == 0)
             {
-                _window.ShowWorldClockOpenFailure();
+                await ShowWindowOpenFailureAsync(owner, WindowViewCatalog.Get(key).LabelKey);
             }
         }
         finally
@@ -974,7 +1036,7 @@ public partial class App : Microsoft.UI.Xaml.Application
 
 
     /// <summary>Coordinates an astronomy window's opening and handles initialization failure.</summary>
-    private async Task ShowAstronomyWindowAsync(bool isLunarPhase)
+    private async Task ShowAstronomyWindowAsync(bool isLunarPhase, bool activate = true, Window? owner = null)
     {
         Window? existing = isLunarPhase ? _lunarPhaseWindow : _worldMapWindow;
         if (isLunarPhase ? _lunarPhaseWindowOpening : _worldMapWindowOpening)
@@ -995,7 +1057,10 @@ public partial class App : Microsoft.UI.Xaml.Application
         {
             if (existing is not null)
             {
-                WindowPlacementService.ActivateExisting(existing);
+                if (activate)
+                {
+                    WindowPlacementService.ActivateExisting(existing);
+                }
                 return;
             }
 
@@ -1028,7 +1093,7 @@ public partial class App : Microsoft.UI.Xaml.Application
                     _lunarPhaseWindow.ApplySnapshot(snapshot, _worldClockSession.IsLive);
                 }
 
-                _lunarPhaseWindow.Activate();
+                PresentWorkspaceWindow(_lunarPhaseWindow, activate);
             }
             else
             {
@@ -1047,7 +1112,7 @@ public partial class App : Microsoft.UI.Xaml.Application
                     _worldMapWindow.ApplySnapshot(snapshot, _worldClockSession.IsLive);
                 }
 
-                _worldMapWindow.Activate();
+                PresentWorkspaceWindow(_worldMapWindow, activate);
             }
         }
         catch (Exception exception)
@@ -1075,7 +1140,7 @@ public partial class App : Microsoft.UI.Xaml.Application
 
             if (_window is not null && Volatile.Read(ref _shutdownStarted) == 0)
             {
-                _window.ShowWorldClockOpenFailure();
+                await ShowWindowOpenFailureAsync(owner, isLunarPhase ? "Launcher.Moon" : "Launcher.Map");
             }
         }
         finally
@@ -1098,10 +1163,8 @@ public partial class App : Microsoft.UI.Xaml.Application
         if (_worldClockWindow is not null)
         {
             _worldClockWindow.Closed -= WorldClockWindow_Closed;
-            _worldClockWindow.WorldMapRequested -= WorldClockWindow_WorldMapRequested;
             _worldClockWindow.ConfigurationRequested -= ShowWorldClockOptions;
             _worldClockWindow.AddCityRequested -= ShowClockCityPicker;
-            _worldClockWindow.LunarPhaseRequested -= WorldClockWindow_LunarPhaseRequested;
             _worldClockWindow.CelestialWindowRequested -= WorldClockWindow_CelestialWindowRequested;
             _worldClockWindow = null;
         }

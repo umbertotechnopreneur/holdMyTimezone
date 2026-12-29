@@ -337,7 +337,7 @@ internal sealed class AstronomyWindowController
             return;
         }
 
-        var message = exception is null ? T(key) : $"{T(key)} ({exception.GetType().Name})";
+        var message = _strings.TranslateOperationMessage(key);
         _dialogs.Notifications.ShowError(_notificationBanner, T("WorldClock.ErrorTitle"), message);
     }
 

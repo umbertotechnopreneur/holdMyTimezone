@@ -42,6 +42,9 @@ public sealed partial class HoldMyTimezoneApplication : IHoldMyTimezoneApplicati
     private readonly ILogger<HoldMyTimezoneApplication> _logger;
     private readonly ObservabilityHealth _observability;
     private readonly SemaphoreSlim _mutations = new(1, 1);
+    private readonly SemaphoreSlim _startupChanges = new(1, 1);
+    private readonly SemaphoreSlim _weatherKeyChanges = new(1, 1);
+    private long _weatherKeyRevision;
     private bool _disposed;
     private const string ProductRepositoryUrl = "https://github.com/umbertotechnopreneur/holdMyTimezone";
     private const string ProductIssuesUrl = ProductRepositoryUrl + "/issues";
@@ -80,7 +83,8 @@ public sealed partial class HoldMyTimezoneApplication : IHoldMyTimezoneApplicati
         var fingerprint = RuntimeProtocol.CreateEndpoint(_settingsSnapshot.Value.InstallationId).PipeName["HoldMyTimezone.Runtime.".Length..];
         return Task.FromResult(OperationResult<RuntimeHealth>.Success("runtime.healthy", "RuntimeHealthy",
             new RuntimeHealth(_utilities.GetAppVersion(), RuntimeProtocol.ProtocolVersion, fingerprint, true,
-                ["world_clocks", "celestial", "window.state", "settings", "startup", "links", "diagnostics.logs"], _observability)));
+                ["world_clocks", "celestial", "window.state", "settings", "startup", "links", "diagnostics.logs"],
+                _observability with { SentryTransportStatus = ApplicationErrorService.RemoteTransportStatus })));
     }
 
     /// <inheritdoc />
@@ -168,6 +172,8 @@ public sealed partial class HoldMyTimezoneApplication : IHoldMyTimezoneApplicati
 
         _disposed = true;
         // Drain the active settings write before releasing widget services. Queued callers fail after acquiring the gate.
+        await _startupChanges.WaitAsync().ConfigureAwait(false);
+        await _weatherKeyChanges.WaitAsync().ConfigureAwait(false);
         await _mutations.WaitAsync().ConfigureAwait(false);
         try
         {
@@ -176,6 +182,8 @@ public sealed partial class HoldMyTimezoneApplication : IHoldMyTimezoneApplicati
         finally
         {
             _mutations.Release();
+            _weatherKeyChanges.Release();
+            _startupChanges.Release();
         }
     }
 
@@ -337,7 +345,7 @@ public sealed partial class HoldMyTimezoneApplication : IHoldMyTimezoneApplicati
         // Read the bundled calendar directly; widget startup never opens activity history.
         var preferences = _settingsSnapshot.Value;
         var firstDate = DateOnly.FromDateTime(snapshot.LocalTime.DateTime);
-        var lastDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(snapshot.InstantUtc.AddDays(2), zone).DateTime);
+        var lastDate = DateOnly.FromDateTime(TimeZoneRules.ConvertTime(snapshot.InstantUtc.AddDays(2), zone).DateTime);
         var holidays = firstDate <= calendar.CoverageEnd && lastDate >= calendar.CoverageStart
             ? calendar.Holidays.Where(item => item.Date >= firstDate && item.Date <= lastDate).ToArray()
             : [];
@@ -347,9 +355,12 @@ public sealed partial class HoldMyTimezoneApplication : IHoldMyTimezoneApplicati
             : [];
         var calendarEvents = CelestialCalendarEventService.Build(snapshot, zone, holidays, saints,
             preferences.AstronomyAgendaCountryCodes ?? [], preferences.AstronomyAgendaShowSaints, cancellationToken);
-        var spaceWeather = await CelestialSpaceWeatherService.GetAsync(snapshot.InstantUtc, zone, cancellationToken).ConfigureAwait(false);
+        var spaceWeather = request.IncludeSpaceWeather
+            ? await CelestialSpaceWeatherService.GetAsync(snapshot.InstantUtc, zone, cancellationToken).ConfigureAwait(false)
+            : new CelestialSpaceWeatherService.SpaceWeatherProjection(SpaceWeatherSnapshot.Empty, []);
         snapshot = snapshot with
         {
+            HolidayCoverage = CelestialCalendarCatalog.GetCoverage(calendar, preferences.AstronomyAgendaCountryCodes, firstDate, lastDate),
             SpaceWeather = spaceWeather.Snapshot,
             Agenda = Array.AsReadOnly(snapshot.Agenda.Concat(calendarEvents).Concat(spaceWeather.Agenda)
                 .Select(item => item with
@@ -401,12 +412,16 @@ public sealed partial class HoldMyTimezoneApplication : IHoldMyTimezoneApplicati
 
             // The feed only covers current conditions and the near-term forecast.
             var now = DateTimeOffset.UtcNow;
-            if (end > now && start <= now.AddDays(2))
+            if (request.IncludeSpaceWeather && end > now && start <= now.AddDays(2))
             {
                 var weather = await CelestialSpaceWeatherService.GetAsync(now, zone, cancellationToken).ConfigureAwait(false);
                 events.AddRange(weather.Agenda.Where(item => item.StartUtc >= start && item.StartUtc < end));
             }
-            return new CelestialMonth(Array.AsReadOnly(events.OrderBy(item => item.StartUtc).ThenBy(item => item.Kind).ToArray()));
+            return new CelestialMonth(Array.AsReadOnly(events.OrderBy(item => item.StartUtc).ThenBy(item => item.Kind).ToArray()))
+            {
+                HolidayCoverage = CelestialCalendarCatalog.GetCoverage(catalog, settings.AstronomyAgendaCountryCodes,
+                    first, last.AddMonths(1).AddDays(-1))
+            };
         }, cancellationToken).ConfigureAwait(false);
         return OperationResult<CelestialMonth>.Success("celestial.month.loaded", "WorldClocksLoaded", result);
     }
@@ -479,11 +494,24 @@ public sealed partial class HoldMyTimezoneApplication : IHoldMyTimezoneApplicati
     }
 
     /// <inheritdoc />
-    public Task<OperationResult<string>> SetWorldClockWeatherKeyAsync(
+    public async Task<OperationResult<string>> SetWorldClockWeatherKeyAsync(
         string secret,
-        CancellationToken cancellationToken) => MutateAsync(
-            () => _worldClockOperations.SetWeatherKeyAsync(secret, cancellationToken),
-            cancellationToken);
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var revision = Interlocked.Increment(ref _weatherKeyRevision);
+        await _weatherKeyChanges.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return await _worldClockOperations.SetWeatherKeyAsync(secret, cancellationToken,
+                () => !_disposed && revision == Volatile.Read(ref _weatherKeyRevision)).ConfigureAwait(false);
+        }
+        finally
+        {
+            _weatherKeyChanges.Release();
+        }
+    }
 
     /// <inheritdoc />
     public Task<OperationResult<WindowState?>> RestoreWindowStateAsync(string windowKey, long windowHandle, CancellationToken cancellationToken) => MutateAsync(async () =>
@@ -517,23 +545,25 @@ public sealed partial class HoldMyTimezoneApplication : IHoldMyTimezoneApplicati
     }
 
     /// <inheritdoc />
-    public Task<OperationResult<WindowState>> SaveWindowStateAsync(string windowKey, long windowHandle, CancellationToken cancellationToken) => MutateAsync(async () =>
+    public Task<OperationResult<WindowState>> SaveWindowStateAsync(string windowKey, long windowHandle, CancellationToken cancellationToken, bool? isOpen = null)
     {
-        var (state, settings) = _windowState.Save(windowKey, windowHandle);
-        // Publish the committed settings before another serialized mutation can overwrite the saved placement.
-        _settingsSnapshot.Replace(settings);
-        await Task.CompletedTask;
-        return OperationResult<WindowState>.Success("window.state.saved", "WindowStateSaved", state);
-    }, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        var state = _windowState.Capture(windowKey, windowHandle);
+        return MutateAsync(() => Task.Run(() =>
+        {
+            var settings = _windowState.SaveCaptured(windowKey, state, isOpen);
+            _settingsSnapshot.Replace(settings);
+            return OperationResult<WindowState>.Success("window.state.saved", "WindowStateSaved", state);
+        }, cancellationToken), cancellationToken);
+    }
 
     /// <inheritdoc />
-    public Task<OperationResult<bool>> SetWindowOpenStateAsync(string windowKey, bool isOpen, CancellationToken cancellationToken) => MutateAsync(async () =>
+    public Task<OperationResult<bool>> SetWindowOpenStateAsync(string windowKey, bool isOpen, CancellationToken cancellationToken) => MutateAsync(() => Task.Run(() =>
     {
         var settings = _windowState.SetOpenState(windowKey, isOpen);
         _settingsSnapshot.Replace(settings);
-        await Task.CompletedTask;
         return OperationResult<bool>.Success("window.open_state.saved", "WindowOpenStateSaved", isOpen);
-    }, cancellationToken);
+    }, cancellationToken), cancellationToken);
 
     /// <inheritdoc />
     public async Task<OperationResult<bool>> GetStartupStatusAsync(CancellationToken cancellationToken)
@@ -558,48 +588,62 @@ public sealed partial class HoldMyTimezoneApplication : IHoldMyTimezoneApplicati
     }
 
     /// <inheritdoc />
-    public Task<OperationResult<bool>> SetStartupEnabledAsync(bool enabled, CancellationToken cancellationToken) => MutateAsync(async () =>
+    public async Task<OperationResult<bool>> SetStartupEnabledAsync(bool enabled, CancellationToken cancellationToken)
     {
-        var settings = _settingsSnapshot.Value;
-        bool success;
+        await _startupChanges.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            success = await _startup.SetEnabledAsync(enabled, cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception exception)
-        {
-            _logger.LogWarning(
-                "Windows startup registration could not be updated. Enabled={Enabled} ExceptionType={ExceptionType}",
-                enabled,
-                exception.GetType().Name);
-            return OperationResult<bool>.Failure("startup.unavailable", "StartupUpdateFailed");
-        }
-
-        if (!success)
-        {
-            return OperationResult<bool>.Failure("startup.failed", "StartupUpdateFailed");
-        }
-
-        try
-        {
-            PersistSettings(settings with { StartWithWindows = enabled });
-        }
-        catch
-        {
-            if (!await _startup.SetEnabledAsync(settings.StartWithWindows, CancellationToken.None).ConfigureAwait(false))
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            bool wasEnabled;
+            try
             {
-                _logger.LogError("Startup state rollback failed after settings persistence error.");
+                wasEnabled = await _startup.IsEnabledAsync(cancellationToken).ConfigureAwait(false);
+                if (!await _startup.SetEnabledAsync(enabled, cancellationToken).ConfigureAwait(false))
+                {
+                    return OperationResult<bool>.Failure("startup.failed", "StartupUpdateFailed");
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception error)
+            {
+                ApplicationErrorService.Record(error, "StartupRegistration");
+                return OperationResult<bool>.Failure("startup.unavailable", "StartupUpdateFailed");
             }
 
-            throw;
+            try
+            {
+                return await MutateAsync(() =>
+                {
+                    PersistSettings(_settingsSnapshot.Value with { StartWithWindows = enabled });
+                    return Task.FromResult(OperationResult<bool>.Success(
+                        enabled ? "startup.enabled" : "startup.disabled", enabled ? "StartupEnabled" : "StartupDisabled", enabled));
+                }, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception updateFailure)
+            {
+                try
+                {
+                    if (!await _startup.SetEnabledAsync(wasEnabled, CancellationToken.None).ConfigureAwait(false))
+                    {
+                        throw new InvalidOperationException("Windows did not restore the previous startup registration.");
+                    }
+                }
+                catch (Exception rollbackFailure)
+                {
+                    throw new AggregateException("Startup registration could not be saved or restored.", updateFailure, rollbackFailure);
+                }
+
+                throw;
+            }
         }
-        await Task.CompletedTask;
-        return OperationResult<bool>.Success(enabled ? "startup.enabled" : "startup.disabled", enabled ? "StartupEnabled" : "StartupDisabled", enabled);
-    }, cancellationToken);
+        finally
+        {
+            _startupChanges.Release();
+        }
+    }
 
     #endregion
 

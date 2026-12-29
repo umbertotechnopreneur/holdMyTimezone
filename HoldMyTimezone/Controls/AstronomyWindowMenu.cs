@@ -35,7 +35,7 @@ internal static class AstronomyWindowMenu
     /// <returns>The localized navigation menu.</returns>
     internal static MenuFlyout Create(
         Func<LocalizationService> getStrings,
-        Action<string> openWindow,
+        Action<WindowViewDefinition> openWindow,
         string? currentWindowKey = null)
     {
         ArgumentNullException.ThrowIfNull(getStrings);
@@ -59,7 +59,7 @@ internal static class AstronomyWindowMenu
     /// <returns>The localized widget menu, which can also host view-specific commands.</returns>
     internal static MenuFlyout Create(
         Func<LocalizationService> getStrings,
-        Action<string> openWindow,
+        Action<WindowViewDefinition> openWindow,
         string currentWindowKey,
         Action showMainWindow,
         Func<WindowAppearance> getAppearance,
@@ -166,11 +166,11 @@ internal static class AstronomyWindowMenu
         };
     }
 
-    private static void AddViews(IList<MenuFlyoutItemBase> items, Action<string> openWindow, string? currentWindowKey)
+    private static void AddViews(IList<MenuFlyoutItemBase> items, Action<WindowViewDefinition> openWindow, string? currentWindowKey)
     {
-        foreach (var view in WindowViewCatalog.All.Where(view => view.WindowKey != currentWindowKey))
+        foreach (var view in WindowViewCatalog.All.Where(view => view.WindowKey != currentWindowKey || view.CalendarMode != CalendarViewMode.Default))
         {
-            items.Add(Command(view.LabelKey, view.Glyph, () => openWindow(view.WindowKey)));
+            items.Add(Command(view.LabelKey, view.Glyph, () => openWindow(view)));
         }
     }
 

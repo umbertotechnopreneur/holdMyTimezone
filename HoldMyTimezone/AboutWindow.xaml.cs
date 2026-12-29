@@ -217,7 +217,7 @@ public sealed partial class AboutWindow : Window
                 if (token.IsCancellationRequested) return;
                 message = result switch
                 {
-                    Tools.Widgets.SupportEmailResult.Completed => _strings.Format("About.DiagnosticsZipSaved", archive),
+                    Tools.Widgets.SupportEmailResult.Completed => _strings.Format("About.DiagnosticsDraftOpened", archive),
                     Tools.Widgets.SupportEmailResult.ManualAttachment => _strings.Format("About.DiagnosticsZipAttach", archive),
                     _ => _strings.Format("About.DiagnosticsNoEmailApp", archive)
                 };
@@ -234,7 +234,11 @@ public sealed partial class AboutWindow : Window
         catch (Exception error)
         {
             if (token.IsCancellationRequested) return;
-            if (error is System.IO.FileNotFoundException) _archive = null;
+            ApplicationErrorService.Record(error, "SupportDiagnostics");
+            if (error is System.IO.FileNotFoundException && ReferenceEquals(sender, EmailDiagnosticsButton))
+            {
+                _archive = null;
+            }
             DiagnosticsInfoBar.Title = _strings.Translate(_archive is null
                 ? "About.Diagnostics" : "About.DiagnosticsEmailUnavailable");
             DiagnosticsInfoBar.Message = _archive is null
@@ -282,17 +286,18 @@ public sealed partial class AboutWindow : Window
     private void LicensesButton_Click(object sender, RoutedEventArgs e) => ShowLicenses();
 
     /// <summary>Opens or focuses the licenses work surface, including during workspace restoration.</summary>
-    internal void ShowLicenses()
+    internal void ShowLicenses(bool activate = true)
     {
         if (_licensesWindow is not null)
         {
-            _licensesWindow.Activate();
+            if (activate) WindowPlacementService.ActivateExisting(_licensesWindow);
             return;
         }
 
         _licensesWindow = new ThirdPartyLicensesWindow(_application, RootGrid.ActualTheme, _strings.RequestedLanguage, _appWindow);
         _licensesWindow.Closed += (_, _) => _licensesWindow = null;
-        _licensesWindow.Activate();
+        if (activate) _licensesWindow.Activate();
+        else _licensesWindow.AppWindow.Show(activateWindow: false);
     }
 
     /// <summary>Executes a product-link action and displays any application-reported failure.</summary>

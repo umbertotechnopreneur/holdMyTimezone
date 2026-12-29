@@ -41,6 +41,11 @@ internal static class TimeZoneRules
         GetZone(zone).AtStrictly(LocalDateTime.FromDateTime(DateTime.SpecifyKind(local, DateTimeKind.Unspecified)))
             .ToInstant().ToDateTimeOffset();
 
+    /// <summary>Uses the earlier overlapping time and shifts calendar anchors forward through a gap.</summary>
+    internal static DateTimeOffset ResolveCalendarAnchor(DateTime local, TimeZoneInfo zone) =>
+        GetZone(zone).AtLeniently(LocalDateTime.FromDateTime(DateTime.SpecifyKind(local, DateTimeKind.Unspecified)))
+            .ToInstant().ToDateTimeOffset();
+
     /// <summary>Finds the first instant on or after a civil date, including an entirely skipped date.</summary>
     internal static DateTimeOffset StartOfDay(DateOnly date, TimeZoneInfo zone)
     {

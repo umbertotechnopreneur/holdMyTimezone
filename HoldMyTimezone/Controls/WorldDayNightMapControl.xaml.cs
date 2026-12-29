@@ -17,6 +17,7 @@
  * VBWR E */
 
 
+using System.Buffers;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
@@ -49,7 +50,9 @@ public sealed partial class WorldDayNightMapControl : UserControl
     private WorldClockMapProjection? _projection;
     private byte[]? _dayTexture;
     private byte[]? _nightTexture;
-    private bool _textureLoadStarted;
+    private CancellationTokenSource? _textureLifetime;
+    private CancellationTokenSource? _lightingRequest;
+    private WorldClockMapCoordinate? _lightingSun;
 
     #endregion
 
@@ -61,6 +64,14 @@ public sealed partial class WorldDayNightMapControl : UserControl
         InitializeComponent();
         CompositeMapImage.Source = _compositeBitmap;
         Loaded += WorldDayNightMapControl_Loaded;
+        Unloaded += (_, _) =>
+        {
+            _lightingRequest?.Cancel();
+            _textureLifetime?.Cancel();
+            _textureLifetime?.Dispose();
+            _textureLifetime = null;
+            _lightingSun = null;
+        };
     }
 
     #endregion
@@ -95,7 +106,7 @@ public sealed partial class WorldDayNightMapControl : UserControl
         ApplyLanguage();
         if (_dayTexture is not null && _nightTexture is not null)
         {
-            RenderLighting();
+            _ = RenderLightingAsync();
         }
 
         RebuildMarkers();
@@ -124,86 +135,78 @@ public sealed partial class WorldDayNightMapControl : UserControl
         AutomationProperties.SetName(MapRoot, T("WorldClock.Map.Title"));
     }
 
-    /// <summary>Composites day and night textures using the projected solar illumination.</summary>
-    private void RenderLighting()
+    /// <summary>Composes a cancellable frame and publishes only the active request's pixels.</summary>
+    private async Task RenderLightingAsync()
     {
-        if (_projection is null || _dayTexture is null || _nightTexture is null)
+        if (_projection?.Sun is not { } sun || _dayTexture is not { } day || _nightTexture is not { } night ||
+            _textureLifetime is null || sun == _lightingSun)
         {
             return;
         }
 
-        var pixels = new byte[MapPixelWidth * MapPixelHeight * 4];
-        // Sample at each pixel's center so the illumination matches the decoded map texture.
-        for (var y = 0; y < MapPixelHeight; y++)
+        _lightingRequest?.Cancel();
+        using var pending = CancellationTokenSource.CreateLinkedTokenSource(_textureLifetime.Token);
+        _lightingRequest = pending;
+        _lightingSun = sun;
+        var length = MapPixelWidth * MapPixelHeight * 4;
+        var pixels = ArrayPool<byte>.Shared.Rent(length);
+        try
         {
-            var latitude = 90d - (((y + 0.5d) / MapPixelHeight) * 180d);
-            for (var x = 0; x < MapPixelWidth; x++)
-            {
-                var longitude = (((x + 0.5d) / MapPixelWidth) * 360d) - 180d;
-                var sample = WorldMapLightingProjection.Sample(
-                    latitude,
-                    longitude,
-                    _projection.Sun.Latitude,
-                    _projection.Sun.Longitude);
-                var offset = ((y * MapPixelWidth) + x) * 4;
-                var (tintRed, tintGreen, tintBlue) = sample.Band == WorldMapLightBand.Dawn
-                    ? ((byte)255, (byte)154, (byte)36)
-                    : ((byte)255, (byte)73, (byte)53);
-                var tintBlend = sample.TwilightBlend * 0.42d;
-                // WriteableBitmap stores channels as blue, green, red, then alpha.
-                pixels[offset] = BlendChannel(
-                    _nightTexture[offset],
-                    _dayTexture[offset],
-                    tintBlue,
-                    sample.DayTextureBlend,
-                    tintBlend);
-                pixels[offset + 1] = BlendChannel(
-                    _nightTexture[offset + 1],
-                    _dayTexture[offset + 1],
-                    tintGreen,
-                    sample.DayTextureBlend,
-                    tintBlend);
-                pixels[offset + 2] = BlendChannel(
-                    _nightTexture[offset + 2],
-                    _dayTexture[offset + 2],
-                    tintRed,
-                    sample.DayTextureBlend,
-                    tintBlend);
-                pixels[offset + 3] = 255;
-            }
+            await Task.Run(() => WorldMapLightingProjection.ComposeBgra(day, night, pixels,
+                MapPixelWidth, MapPixelHeight, sun.Latitude, sun.Longitude, pending.Token), pending.Token);
+            pending.Token.ThrowIfCancellationRequested();
+            using var stream = _compositeBitmap.PixelBuffer.AsStream();
+            stream.Position = 0;
+            stream.Write(pixels, 0, length);
+            _compositeBitmap.Invalidate();
         }
-
-        using var stream = _compositeBitmap.PixelBuffer.AsStream();
-        stream.Position = 0;
-        stream.Write(pixels, 0, pixels.Length);
-        _compositeBitmap.Invalidate();
+        catch (OperationCanceledException) when (pending.IsCancellationRequested)
+        {
+        }
+        catch (Exception error)
+        {
+            if (ReferenceEquals(_lightingRequest, pending)) _lightingSun = null;
+            ApplicationErrorService.Report(error, "WorldMapRendering", _uiLanguage);
+        }
+        finally
+        {
+            if (ReferenceEquals(_lightingRequest, pending)) _lightingRequest = null;
+            ArrayPool<byte>.Shared.Return(pixels);
+        }
     }
 
     /// <summary>Loads map textures from the application once before rendering illumination.</summary>
     private async void WorldDayNightMapControl_Loaded(object sender, RoutedEventArgs e)
     {
-        if (_textureLoadStarted)
+        if (_textureLifetime is not null)
         {
             return;
         }
 
-        _textureLoadStarted = true;
+        _textureLifetime = new CancellationTokenSource();
+        var token = _textureLifetime.Token;
         try
         {
             var application = _application ?? throw new InvalidOperationException("The world map is not connected to the application.");
-            var result = await application.GetWorldMapTexturesAsync(CancellationToken.None);
+            var result = await application.GetWorldMapTexturesAsync(token);
             var textures = result.Value;
             if (!result.Succeeded || textures is null)
             {
                 throw new InvalidOperationException($"The world map images could not be loaded ({result.Code}).");
             }
 
-            _dayTexture = await LoadTextureAsync(textures.DayPng);
-            _nightTexture = await LoadTextureAsync(textures.NightPng);
+            var day = await LoadTextureAsync(textures.DayPng, token);
+            var night = await LoadTextureAsync(textures.NightPng, token);
+            token.ThrowIfCancellationRequested();
+            _dayTexture = day;
+            _nightTexture = night;
             if (IsLoaded)
             {
-                RenderLighting();
+                _ = RenderLightingAsync();
             }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
         }
         catch (Exception exception)
         {
@@ -213,17 +216,17 @@ public sealed partial class WorldDayNightMapControl : UserControl
     }
 
     /// <summary>Decodes an in-memory map texture into the fixed-size BGRA pixel buffer.</summary>
-    private static async Task<byte[]> LoadTextureAsync(byte[] pngBytes)
+    private static async Task<byte[]> LoadTextureAsync(byte[] pngBytes, CancellationToken cancellationToken)
     {
         using var stream = new InMemoryRandomAccessStream();
         using (var writer = new DataWriter(stream))
         {
             writer.WriteBytes(pngBytes);
-            await writer.StoreAsync();
+            await writer.StoreAsync().AsTask(cancellationToken);
             writer.DetachStream();
         }
         stream.Seek(0);
-        var decoder = await BitmapDecoder.CreateAsync(stream);
+        var decoder = await BitmapDecoder.CreateAsync(stream).AsTask(cancellationToken);
         var transform = new BitmapTransform
         {
             ScaledWidth = MapPixelWidth,
@@ -235,7 +238,7 @@ public sealed partial class WorldDayNightMapControl : UserControl
             BitmapAlphaMode.Straight,
             transform,
             ExifOrientationMode.IgnoreExifOrientation,
-            ColorManagementMode.ColorManageToSRgb);
+            ColorManagementMode.ColorManageToSRgb).AsTask(cancellationToken);
         var pixels = provider.DetachPixelData();
         if (pixels.Length != MapPixelWidth * MapPixelHeight * 4)
         {
@@ -243,19 +246,6 @@ public sealed partial class WorldDayNightMapControl : UserControl
         }
 
         return pixels;
-    }
-
-    /// <summary>Blends night, day, and twilight color values into one clamped channel.</summary>
-    private static byte BlendChannel(
-        byte nightValue,
-        byte dayValue,
-        byte tintValue,
-        double dayTextureBlend,
-        double twilightBlend)
-    {
-        var textureValue = nightValue + ((dayValue - nightValue) * dayTextureBlend);
-        var tintedValue = textureValue + ((tintValue - textureValue) * twilightBlend);
-        return (byte)Math.Clamp(Math.Round(tintedValue), byte.MinValue, byte.MaxValue);
     }
 
     /// <summary>Recreates city and celestial markers for the current projection.</summary>

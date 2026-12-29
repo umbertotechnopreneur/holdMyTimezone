@@ -71,9 +71,12 @@ public sealed class CelestialMapControl : UserControl
         if (version == _renderVersion)
         {
             _image.Source = bitmap;
-            AutomationProperties.SetName(this, strings.Translate("Celestial.Map.Title"));
+            ApplyLanguage(strings);
         }
     }
+
+    internal void ApplyLanguage(LocalizationService strings) =>
+        AutomationProperties.SetName(this, strings.Translate("Celestial.Map.Title"));
 
     #endregion
 }

@@ -100,17 +100,17 @@ public sealed class LocalStore
         var temporaryPath = _settingsPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         lock (_fileLock)
         {
-            // Write and flush in the target directory so a completed replacement is never a torn JSON file.
-            using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            using (var writer = new StreamWriter(stream))
-            {
-                writer.Write(JsonSerializer.Serialize(payload, _json));
-                writer.Flush();
-                stream.Flush(flushToDisk: true);
-            }
-
             try
             {
+                // Write and flush in the target directory so a completed replacement is never a torn JSON file.
+                using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                using (var writer = new StreamWriter(stream))
+                {
+                    writer.Write(JsonSerializer.Serialize(payload, _json));
+                    writer.Flush();
+                    stream.Flush(flushToDisk: true);
+                }
+
                 if (File.Exists(_settingsPath))
                 {
                     File.Replace(temporaryPath, _settingsPath, null, ignoreMetadataErrors: true);

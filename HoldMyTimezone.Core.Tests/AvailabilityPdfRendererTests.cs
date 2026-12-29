@@ -59,6 +59,17 @@ public sealed class AvailabilityPdfRendererTests
         }
     }
 
+    /// <summary>Prevents a truncated export when only the final table row is available.</summary>
+    [Fact]
+    public void CoverageRejectsTruncatedExports()
+    {
+        var (instant, snapshot) = CreateSnapshot();
+        var request = new AvailabilityPdfRequest(snapshot, instant, 24, "en-US");
+
+        Assert.True(request.CoversRequestedInterval());
+        Assert.False((request with { StartUtc = snapshot.Rows[^1].StartUtc }).CoversRequestedInterval());
+    }
+
     private static (DateTimeOffset Instant, AvailabilityPlannerSnapshot Snapshot) CreateSnapshot()
     {
         var instant = new DateTimeOffset(2026, 11, 10, 4, 0, 0, TimeSpan.Zero);

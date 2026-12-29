@@ -126,7 +126,7 @@ public static class CelestialService
 
         var segments = catalog.Constellations.SelectMany(figure => figure.Segments.Select(segment =>
             new CelestialConstellationSegment(figure.Id, segment[0], segment[1]))).ToArray();
-        return new CelestialSnapshot(city.Id, city.Name, city.TimeZoneId, instant, TimeZoneInfo.ConvertTime(instant, zone),
+        return new CelestialSnapshot(city.Id, city.Name, city.TimeZoneId, instant, TimeZoneRules.ConvertTime(instant, zone),
             city.Latitude, city.Longitude, LocalAstronomy.CalculateGlobal(instant).MoonPhaseAngleDegrees, bodies[0].AltitudeDegrees,
             Array.AsReadOnly(bodies), Array.AsReadOnly(stars), Array.AsReadOnly(segments),
             includeAgenda ? BuildAgenda(time, time.AddDays(2), observer, zone, cancellationToken) : [])
@@ -204,8 +204,8 @@ public static class CelestialService
         {
             var startUtc = new DateTimeOffset(start.ToUtcDateTime());
             DateTimeOffset? endUtc = finish is null ? null : new DateTimeOffset(finish.ToUtcDateTime());
-            events.Add(new(kind, startUtc, endUtc, TimeZoneInfo.ConvertTime(startUtc, zone),
-                endUtc is { } value ? TimeZoneInfo.ConvertTime(value, zone) : null));
+            events.Add(new(kind, startUtc, endUtc, TimeZoneRules.ConvertTime(startUtc, zone),
+                endUtc is { } value ? TimeZoneRules.ConvertTime(value, zone) : null));
         }
 
         // Searches successive solar crossings within the agenda interval.

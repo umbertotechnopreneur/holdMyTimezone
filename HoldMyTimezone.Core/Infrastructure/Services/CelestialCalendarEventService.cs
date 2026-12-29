@@ -84,7 +84,7 @@ internal static class CelestialCalendarEventService
             foreach (var holiday in continuousAgenda ? orderedHolidays.Take(1) : orderedHolidays)
             {
                 events.Add(new CelestialAgendaEvent(CelestialEventKind.Holiday, anchor, null,
-                    TimeZoneInfo.ConvertTime(anchor, zone), null,
+                    TimeZoneRules.ConvertTime(anchor, zone), null,
                     CalendarCountryCode: holiday.Country, CalendarLabel: holiday.Name,
                     CalendarQuality: holiday.Quality, CalendarArtworkFileName: holiday.ArtworkFileName,
                     CalendarDate: date));
@@ -93,7 +93,7 @@ internal static class CelestialCalendarEventService
             foreach (var saint in dailySaints)
             {
                 events.Add(new CelestialAgendaEvent(CelestialEventKind.Saint, anchor, null,
-                    TimeZoneInfo.ConvertTime(anchor, zone), null,
+                    TimeZoneRules.ConvertTime(anchor, zone), null,
                     CalendarLabel: saint.NameLatin, CalendarEntryKey: saint.EventKey, CalendarDate: date));
             }
         }
@@ -107,7 +107,7 @@ internal static class CelestialCalendarEventService
 
     /// <summary>Converts the calendar display anchor of nine in the morning to UTC.</summary>
     private static DateTimeOffset AtNineLocal(DateOnly date, TimeZoneInfo zone) =>
-        new(TimeZoneInfo.ConvertTimeToUtc(date.ToDateTime(new TimeOnly(9, 0)), zone));
+        TimeZoneRules.ResolveCalendarAnchor(date.ToDateTime(new TimeOnly(9, 0)), zone);
 
     #endregion
 

@@ -26,11 +26,9 @@ VBWR E -->
   <ItemGroup>
     <ProjectReference Include="..\HoldMyTimezone.Presentation\HoldMyTimezone.Presentation.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
-    <PackageReference Include="Sentry" Version="7.1.0" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2"><PrivateAssets>all</PrivateAssets></PackageReference>
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="..\HoldMyTimezone\Runtime\SentryEventSanitizer.cs" Link="Runtime\SentryEventSanitizer.cs" />
   </ItemGroup>
 </Project>

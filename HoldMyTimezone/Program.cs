@@ -45,6 +45,13 @@ public static class Program
     public static void Main(string[] arguments)
     {
         using var reporting = ApplicationErrorService.EnableRemoteReporting();
+#if ENABLE_SYNTHETIC_SENTRY_CHECK
+        if (arguments is ["--sentry-test-event"])
+        {
+            Environment.ExitCode = ApplicationErrorService.SendSyntheticDiagnostic() ? 0 : 2;
+            return;
+        }
+#endif
         // Register managed failure boundaries before WinRT, services or the XAML application can fail.
         AppDomain.CurrentDomain.UnhandledException += CurrentDomain_UnhandledException;
         TaskScheduler.UnobservedTaskException += TaskScheduler_UnobservedTaskException;
@@ -54,7 +61,7 @@ public static class Program
         }
         catch (Exception exception)
         {
-            ApplicationErrorService.Report(exception, "ProcessStartup");
+            ApplicationErrorService.ReportFatal(exception, "ProcessStartup");
             Environment.ExitCode = 1;
         }
     }
@@ -66,7 +73,14 @@ public static class Program
     {
         var exception = eventArgs.ExceptionObject as Exception
             ?? new InvalidOperationException("The runtime reported an unknown unhandled failure.");
-        ApplicationErrorService.Report(exception, eventArgs.IsTerminating ? "AppDomain" : "AppDomainNonTerminating");
+        if (eventArgs.IsTerminating)
+        {
+            ApplicationErrorService.ReportFatal(exception, "AppDomain");
+        }
+        else
+        {
+            ApplicationErrorService.Report(exception, "AppDomainNonTerminating");
+        }
     }
 
     /// <summary>Reports unobserved task failures without turning error reporting into another process failure.</summary>

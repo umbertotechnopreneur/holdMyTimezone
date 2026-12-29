@@ -14,7 +14,11 @@ public sealed record AvailabilitySchedule(string CityId, TimeOnly Start, TimeOnl
 
 /// <summary>Requests five local calendar days around a live or explicitly selected reference.</summary>
 public sealed record AvailabilityPlannerRequest(string? ReferenceCityId = null,
-    DateTime? ReferenceLocalTime = null, int StepMinutes = 30);
+    DateTime? ReferenceLocalTime = null, int StepMinutes = 30)
+{
+    /// <summary>Includes optional observations when refreshing an already usable planner.</summary>
+    public bool IncludeObservations { get; init; } = true;
+}
 
 /// <summary>Contains one passive city header with its saved working rules.</summary>
 public sealed record AvailabilityPlannerCity(WorldClockItem Clock, AvailabilitySchedule Schedule, bool IsNonWorkingDay = false);

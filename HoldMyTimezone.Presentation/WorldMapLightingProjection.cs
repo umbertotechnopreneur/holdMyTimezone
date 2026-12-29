@@ -48,6 +48,40 @@ public readonly record struct WorldMapLightingSample(
 /// <summary>Projects geographic and solar coordinates into deterministic world-map presentation data.</summary>
 public static class WorldMapLightingProjection
 {
+    /// <summary>Composes two BGRA textures using the same geographic lighting model as the map.</summary>
+    public static void ComposeBgra(byte[] day, byte[] night, byte[] destination, int width, int height,
+        double sunLatitude, double sunLongitude, CancellationToken cancellationToken)
+    {
+        var required = checked(width * height * 4);
+        if (width <= 0 || height <= 0 || day.Length != required || night.Length != required || destination.Length < required)
+        {
+            throw new ArgumentException("The map texture dimensions are invalid.");
+        }
+
+        for (var y = 0; y < height; y++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var latitude = 90d - (((y + 0.5d) / height) * 180d);
+            for (var x = 0; x < width; x++)
+            {
+                var longitude = (((x + 0.5d) / width) * 360d) - 180d;
+                var sample = Sample(latitude, longitude, sunLatitude, sunLongitude);
+                var index = (y * width + x) * 4;
+                var dawn = sample.Band == WorldMapLightBand.Dawn;
+                var tint = sample.TwilightBlend * 0.42d;
+                destination[index] = Blend(night[index], day[index], dawn ? 36 : 53, sample.DayTextureBlend, tint);
+                destination[index + 1] = Blend(night[index + 1], day[index + 1], dawn ? 154 : 73, sample.DayTextureBlend, tint);
+                destination[index + 2] = Blend(night[index + 2], day[index + 2], 255, sample.DayTextureBlend, tint);
+                destination[index + 3] = 255;
+            }
+        }
+    }
+
+    private static byte Blend(byte night, byte day, int tint, double daylight, double twilight)
+    {
+        var lit = night + (day - night) * daylight;
+        return (byte)Math.Clamp(Math.Round(lit + (tint - lit) * twilight), byte.MinValue, byte.MaxValue);
+    }
     #region Fields
 
     private const double DegreesToRadians = Math.PI / 180d;

@@ -3,11 +3,13 @@
 param(
     [Parameter(Mandatory)][string]$CredentialTarget,
     [Parameter(Mandatory)][string]$EnvironmentName,
-    [Parameter(Mandatory)][string]$OutputFile
+    [string]$OutputFile,
+    [switch]$CheckOnly
 )
 $ErrorActionPreference = 'Stop'
 $disabled = [string]::Equals([Environment]::GetEnvironmentVariable('VIBEWARE_ERROR_REPORTING'), 'off', [StringComparison]::OrdinalIgnoreCase)
 $dsn = if ($disabled) { '' } else { [Environment]::GetEnvironmentVariable($EnvironmentName) }
+$configurationSource = if ($disabled) { 'opt-out' } elseif ($dsn) { 'environment' } else { 'none' }
 if (-not $disabled -and [string]::IsNullOrWhiteSpace($dsn) -and $IsWindows) {
     Add-Type -TypeDefinition @"
 using System;
@@ -37,11 +39,21 @@ public static class SentryBuildCredentialReader {
 }
 "@
     $dsn = [SentryBuildCredentialReader]::Read($CredentialTarget)
+    if ($dsn) { $configurationSource = 'windows-credential' }
+}
+$valid = $dsn -match '\Ahttps://[a-f0-9]{32}@o[0-9]+\.ingest(?:\.[a-z]+)?\.sentry\.io/[0-9]+\z'
+if ($CheckOnly) {
+    $state = if ($disabled) { 'disabled' } elseif ([string]::IsNullOrWhiteSpace($dsn)) { 'missing' } elseif ($valid) { 'valid' } else { 'invalid' }
+    [pscustomobject]@{ Source = $configurationSource; State = $state }
+    return
+}
+if ([string]::IsNullOrWhiteSpace($OutputFile)) {
+    throw 'Specify OutputFile when generating build configuration.'
 }
 if (-not $disabled -and [string]::IsNullOrWhiteSpace($dsn)) {
     throw "Sentry build configuration is missing. Configure the local credential '$CredentialTarget' or the $EnvironmentName environment variable. Set VIBEWARE_ERROR_REPORTING=off only for an intentionally disabled build."
 }
-if (-not $disabled -and $dsn -notmatch '\Ahttps://[a-f0-9]{32}@o[0-9]+\.ingest(?:\.[a-z]+)?\.sentry\.io/[0-9]+\z') {
+if (-not $disabled -and -not $valid) {
     throw "Sentry build configuration in $EnvironmentName or the local credential is invalid."
 }
 if ($disabled) { $dsn = '' }

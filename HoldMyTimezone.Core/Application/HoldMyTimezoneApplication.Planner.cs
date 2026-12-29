@@ -16,7 +16,13 @@ public sealed partial class HoldMyTimezoneApplication
             || request.ReferenceLocalTime is { Year: < 1901 or > 2098 })
             return OperationResult<AvailabilityPlannerSnapshot>.Failure("planner.invalid", "Planner.InvalidRequest");
         var settings = _settingsSnapshot.Value;
-        var current = (await _worldClockOperations.GetCurrentAsync(cancellationToken).ConfigureAwait(false)).Value!;
+        var currentResult = request.IncludeObservations
+            ? await _worldClockOperations.GetCurrentAsync(cancellationToken).ConfigureAwait(false)
+            : await _worldClockOperations.GetCelestialReferenceAsync(cancellationToken).ConfigureAwait(false);
+        if (!currentResult.Succeeded || currentResult.Value is not { } current)
+        {
+            return OperationResult<AvailabilityPlannerSnapshot>.Failure(currentResult.Code, currentResult.MessageKey);
+        }
         if (current.Clocks.Count == 0)
             return OperationResult<AvailabilityPlannerSnapshot>.Failure("planner.empty", "Planner.NoCities");
         var referenceId = request.ReferenceCityId ?? current.Clocks.FirstOrDefault(c => c.CityId == settings.HomeCityId)?.CityId

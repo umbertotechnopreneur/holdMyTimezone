@@ -55,6 +55,19 @@ public sealed class CelestialCalendarTests
             && saint.NameLatin.Contains("Francisci", StringComparison.Ordinal));
     }
 
+    /// <summary>Identifies countries whose published holiday data ends before the selected month.</summary>
+    [Fact]
+    public void January2028ReportsPartialCoverageForHongKongAndIndonesia()
+    {
+        var catalog = CelestialCalendarCatalog.Current;
+        var result = CelestialCalendarCatalog.GetCoverage(catalog, ["HK", "ID", "IT"],
+            new DateOnly(2028, 1, 1), new DateOnly(2028, 1, 31));
+
+        Assert.NotNull(result);
+        Assert.True(result.HasAnyCoverage);
+        Assert.Equal(new[] { "HK", "ID" }, result.IncompleteCountries.OrderBy(code => code));
+    }
+
     /// <summary>Places holidays at nine in the observer time zone and removes duplicate selections.</summary>
     [Fact]
     public void Events_StartAtNineLocalAndDeduplicateSelectedHolidays()

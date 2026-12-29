@@ -146,6 +146,13 @@ public sealed class WindowStateService
     /// <summary>Persists native placement and returns its committed settings for the runtime snapshot.</summary>
     public (WindowState State, AppSettings Settings) Save(string windowKey, long windowHandle)
     {
+        var state = Capture(windowKey, windowHandle);
+        return (state, SaveCaptured(windowKey, state, isOpen: null));
+    }
+
+    /// <summary>Captures native window geometry before the durable write leaves the caller's thread.</summary>
+    internal WindowState Capture(string windowKey, long windowHandle)
+    {
         ValidateRequest(windowKey, windowHandle);
         var handle = new IntPtr(windowHandle);
         var monitor = GetMonitorForWindow(handle);
@@ -161,15 +168,37 @@ public sealed class WindowStateService
             throw new InvalidOperationException("The native window returned invalid bounds.");
         }
 
+        return state;
+    }
+
+    /// <summary>Writes captured bounds and the final open state in one settings replacement.</summary>
+    internal AppSettings SaveCaptured(string windowKey, WindowState state, bool? isOpen)
+    {
         var settings = _store.LoadSettings();
+        var hasSameBounds = settings.WindowStates?.TryGetValue(windowKey, out var previous) == true && previous == state;
+        var hasSameOpenState = isOpen is null ||
+            (settings.WindowOpenStates?.TryGetValue(windowKey, out var previousOpen) == true && previousOpen == isOpen.Value);
+        if (hasSameBounds && hasSameOpenState)
+        {
+            return settings;
+        }
+
         var placements = settings.WindowStates is null
             ? new Dictionary<string, WindowState>(StringComparer.Ordinal)
             : new Dictionary<string, WindowState>(settings.WindowStates, StringComparer.Ordinal);
         placements[windowKey] = state;
         var updated = settings with { WindowStates = placements };
+        if (isOpen is { } open)
+        {
+            var openStates = new Dictionary<string, bool>(settings.WindowOpenStates ?? new Dictionary<string, bool>(), StringComparer.Ordinal)
+            {
+                [windowKey] = open
+            };
+            updated = updated with { WindowOpenStates = openStates };
+        }
         // A failed write propagates before the facade can publish these settings; no reread is needed after success.
         _store.SaveSettings(updated);
-        return (state, updated);
+        return updated;
     }
 
     /// <summary>Restores the saved placement and keeps it inside the selected monitor work area.</summary>

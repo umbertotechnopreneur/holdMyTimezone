@@ -17,6 +17,7 @@ public sealed class AvailabilityScheduleEditor : UserControl
     private readonly List<(DayOfWeek Day, CheckBox Box)> _days = [];
     private readonly DateOnly _exceptionDate;
     private readonly ComboBox _exception = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly InfoBar _validation = new() { Severity = InfoBarSeverity.Error };
 
     /// <summary>Creates an editor for a city's rules and the selected local date.</summary>
     public AvailabilityScheduleEditor(AvailabilitySchedule schedule, DateOnly date, LocalizationService strings)
@@ -48,22 +49,48 @@ public sealed class AvailabilityScheduleEditor : UserControl
         _exception.SelectedIndex = existing is null ? 0 : (int)existing.State + 1;
         panel.Children.Add(_exception);
         panel.Children.Add(new TextBlock { Text = strings.Translate("Planner.RulesHint"), TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(_validation);
         Content = panel;
     }
 
     /// <summary>Returns the entered rules for application validation and persistence.</summary>
-    public AvailabilitySchedule GetSchedule()
+    internal bool TryGetSchedule(out AvailabilitySchedule schedule)
     {
+        schedule = _original;
+        Control? invalid = _start.SelectedTime is null ? _start
+            : _end.SelectedTime is null || _start.Time == _end.Time ? _end
+            : !IsWholeReserve(_before.Value) ? _before
+            : !IsWholeReserve(_after.Value) ? _after : null;
+        if (invalid is not null)
+        {
+            return false;
+        }
+
         var exceptions = _original.Exceptions?.Where(e => e.Date != _exceptionDate).ToList() ?? [];
         if (_exception.SelectedIndex > 0) exceptions.Add(new(_exceptionDate, (AvailabilityState)(_exception.SelectedIndex - 1)));
-        return _original with
+        schedule = _original with
         {
             Start = TimeOnly.FromTimeSpan(_start.Time),
             End = TimeOnly.FromTimeSpan(_end.Time),
-            ReserveBeforeMinutes = double.IsFinite(_before.Value) ? (int)_before.Value : -1,
-            ReserveAfterMinutes = double.IsFinite(_after.Value) ? (int)_after.Value : -1,
+            ReserveBeforeMinutes = (int)_before.Value,
+            ReserveAfterMinutes = (int)_after.Value,
             RestDays = _days.Where(d => d.Box.IsChecked == true).Select(d => d.Day).ToArray(),
             Exceptions = exceptions
         };
+        return AvailabilityPlannerSession.IsScheduleValid(schedule);
     }
+
+    internal void ShowValidation(string message)
+    {
+        _validation.Message = message;
+        _validation.IsOpen = true;
+        Control focus = _start.SelectedTime is null ? _start
+            : _end.SelectedTime is null || _start.Time == _end.Time ? _end
+            : !IsWholeReserve(_before.Value) ? _before
+            : !IsWholeReserve(_after.Value) ? _after : _exception;
+        focus.Focus(FocusState.Programmatic);
+    }
+
+    private static bool IsWholeReserve(double value) =>
+        value is >= 0 and <= 360 && value == Math.Truncate(value);
 }

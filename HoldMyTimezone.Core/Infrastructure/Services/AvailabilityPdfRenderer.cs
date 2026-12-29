@@ -19,7 +19,7 @@ internal static class AvailabilityPdfRenderer
     {
         ArgumentNullException.ThrowIfNull(request);
         var snapshot = request.Snapshot ?? throw new ArgumentException("A planner snapshot is required.");
-        if (request.Hours is not (16 or 24) || snapshot.Cities.Count is < 1 or > 12 || snapshot.Rows.Count == 0)
+        if (!request.CoversRequestedInterval() || snapshot.Cities.Count is < 1 or > 12)
             throw new ArgumentException("Unsupported planner export dimensions.");
         var rows = snapshot.Rows.Where(r => r.StartUtc >= request.StartUtc && r.StartUtc < request.StartUtc.AddHours(request.Hours)).ToArray();
         if (rows.Length == 0 || rows.Any(r => r.Cells.Count != snapshot.Cities.Count))
@@ -97,7 +97,9 @@ internal static class AvailabilityPdfRenderer
                     Text(canvas, strings.Translate("Planner.Title"), Margin + 90, 35, 15, bold);
                     var referenceName = snapshot.Cities.First(c => c.Clock.CityId == snapshot.ReferenceCityId).Clock.CityName;
                     Text(canvas, $"{referenceName} · {snapshot.ReferenceLocalTime.ToString("ddd d MMM yyyy HH:mm", strings.Culture)}", Margin, 57, 10, regular);
-                    Text(canvas, $"{pageRows[0].StartUtc:dd/MM HH:mm} – {pageRows[^1].EndUtc:dd/MM HH:mm} UTC", Margin, 74, 9, regular);
+                    var pageStart = pageRows[0].StartUtc.ToUniversalTime().ToString("g", strings.Culture);
+                    var pageEnd = pageRows[^1].EndUtc.ToUniversalTime().ToString("g", strings.Culture);
+                    Text(canvas, $"{pageStart} – {pageEnd} UTC", Margin, 74, 9, regular);
                     var phaseKeys = new[] { "New", "WaxingCrescent", "FirstQuarter", "WaxingGibbous", "Full", "WaningGibbous", "LastQuarter", "WaningCrescent" };
                     var phaseIndex = (int)Math.Floor((snapshot.MoonPhaseAngleDegrees + 22.5) / 45) % 8;
                     DrawMoon(canvas, PageWidth - 235, 44, 17, snapshot.MoonPhaseAngleDegrees);
@@ -187,7 +189,10 @@ internal static class AvailabilityPdfRenderer
                             if (!request.EmptyCells || isSelected || isHome)
                             {
                                 var prefix = isSelected ? "" : cell.State == AvailabilityState.Unknown ? "? " : cell.State == AvailabilityState.Reserve ? "~ " : "";
-                                Text(canvas, prefix + cell.LocalStart.ToString("ddd d MMM HH:mm", strings.Culture), x + 5, y + 11, 8.5f, regular,
+                                var label = prefix + cell.LocalStart.ToString("d MMM HH:mm zzz", strings.Culture);
+                                var naturalWidth = regular.Measure(label, 8f);
+                                var fittedSize = naturalWidth > width - 10f ? 8f * (width - 10f) / naturalWidth : 8f;
+                                Text(canvas, label, x + 5, y + 11, fittedSize, regular,
                                     isSelected ? SKColor.Parse("#505050") : cell.IsNonWorkingDay ? SKColor.Parse("#713544") : null);
                             }
                             canvas.DrawRect(x, y, width, RowHeight, line);

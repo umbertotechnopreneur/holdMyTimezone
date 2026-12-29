@@ -105,6 +105,21 @@ public sealed class LocalizationService
             : throw new KeyNotFoundException($"Localization key '{key}' is not defined for '{Language}'.");
     }
 
+    /// <summary>Localizes a runtime result and reports unknown keys without failing the UI error path.</summary>
+    public string TranslateOperationMessage(string key)
+    {
+        if (!string.IsNullOrWhiteSpace(key) && TryTranslate(key, out var value))
+        {
+            return value;
+        }
+
+        var diagnosticKey = key is { Length: > 0 and <= 96 } &&
+            key.All(character => char.IsAsciiLetterOrDigit(character) || character is '.' or '_')
+            ? key : "<invalid>";
+        ApplicationErrorService.Record(new KeyNotFoundException($"Unknown operation message key: {diagnosticKey}"), "OperationLocalization");
+        return Translate("Operations.Status.Failed.Title");
+    }
+
     /// <summary>Formats localized text with the resolved locale's number and date conventions.</summary>
     public string Format(string key, params object?[] arguments)
     {

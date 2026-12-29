@@ -155,7 +155,11 @@ public sealed record ObservabilityHealth(
     bool ConsoleLoggingEnabled,
     bool FileLoggingEnabled,
     string SentryStatus,
-    bool SendsDefaultPii);
+    bool SendsDefaultPii)
+{
+    /// <summary>Gets the most recent transport outcome in this process.</summary>
+    public string SentryTransportStatus { get; init; } = "not-attempted";
+}
 
 /// <summary>Provides product metadata and safe external links.</summary>
 public sealed record BuildInformation(
@@ -371,7 +375,7 @@ public interface IHoldMyTimezoneApplication : IAsyncDisposable
     Task<OperationResult<int>> RevealOpenWindowsAsync(WindowRevealRequest request, CancellationToken cancellationToken);
 
     /// <summary>Persists the supplied window's native placement.</summary>
-    Task<OperationResult<WindowState>> SaveWindowStateAsync(string windowKey, long windowHandle, CancellationToken cancellationToken);
+    Task<OperationResult<WindowState>> SaveWindowStateAsync(string windowKey, long windowHandle, CancellationToken cancellationToken, bool? isOpen = null);
 
     /// <summary>Persists whether the identified window should be considered open.</summary>
     Task<OperationResult<bool>> SetWindowOpenStateAsync(string windowKey, bool isOpen, CancellationToken cancellationToken);

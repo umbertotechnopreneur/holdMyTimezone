@@ -30,10 +30,13 @@ public static class ApplicationErrorService
 {
 
     #region Fields
+    private const int MaximumEmergencyLogBytes = 256 * 1024;
+    private const int MaximumEmergencyStackFrames = 24;
     private static readonly object LogGate = new();
     private static ILogger? _logger;
     private static Tools.Widgets.WidgetErrorReporting? _remoteReporting;
     private static int _dialogActive;
+    private static int _fatalErrorReported;
 
     #endregion
 
@@ -41,7 +44,23 @@ public static class ApplicationErrorService
 
     /// <summary>Reports whether the process crash reporter has a configured destination.</summary>
     public static string RemoteReportingStatus =>
-        Volatile.Read(ref _remoteReporting)?.IsEnabled == true ? "enabled" : "disabled";
+        Volatile.Read(ref _remoteReporting)?.ConfigurationStatus ?? "disabled";
+
+    /// <summary>Reports the last attempt made in this process independently of the configured state.</summary>
+    public static string RemoteTransportStatus =>
+        Volatile.Read(ref _remoteReporting)?.LastTransportResult ?? "not-attempted";
+
+    /// <summary>Requests a fixed synthetic event from the configured diagnostic transport.</summary>
+    public static bool SendSyntheticDiagnostic() => Volatile.Read(ref _remoteReporting)?.SendSynthetic() == true;
+
+    /// <summary>Reports one terminal failure when multiple runtime boundaries observe the same crash.</summary>
+    public static void ReportFatal(Exception exception, string source, string language = "system")
+    {
+        if (Interlocked.Exchange(ref _fatalErrorReported, 1) == 0)
+        {
+            Report(exception, source, language);
+        }
+    }
 
     /// <summary>Starts automatic crash reporting for the desktop process lifetime.</summary>
     /// <returns>The reporter lifetime to dispose on application exit.</returns>
@@ -99,7 +118,9 @@ public static class ApplicationErrorService
     {
         try
         {
-            Volatile.Read(ref _logger)?.LogCritical(exception, "Unexpected application failure. Source={Source}", source);
+            Volatile.Read(ref _logger)?.LogCritical(
+                "Unexpected application failure. Source={Source} ExceptionType={ExceptionType} HResult={HResult}",
+                source, exception.GetType().FullName, exception.HResult);
         }
         catch (Exception loggingFailure)
         {
@@ -109,7 +130,7 @@ public static class ApplicationErrorService
         // This independent, synchronously flushed log also works before logging initialization or process termination.
         var path = TryWriteExceptionLog(exception, source);
         var reporter = Volatile.Read(ref _remoteReporting);
-        if (source is "ProcessStartup" or "AppDomain")
+        if (source is "ProcessStartup" or "AppDomain" or "WinUI")
         {
             reporter?.CaptureFatal(source, exception);
         }
@@ -182,10 +203,26 @@ public static class ApplicationErrorService
             lock (LogGate)
             {
                 Directory.CreateDirectory(directory);
-                using var stream = new FileStream(logPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
+                using var stream = new FileStream(logPath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite);
+                if (stream.Length >= MaximumEmergencyLogBytes - 8192)
+                {
+                    stream.SetLength(0);
+                }
+
+                stream.Seek(0, SeekOrigin.End);
                 using var writer = new StreamWriter(stream, new UTF8Encoding(false), 1024, leaveOpen: true);
                 writer.WriteLine($"{DateTimeOffset.Now.ToString("O", CultureInfo.InvariantCulture)} Source={source}");
-                writer.WriteLine(exception);
+                writer.WriteLine($"ErrorType={exception.GetType().FullName} HResult=0x{exception.HResult:X8}");
+                // Keep source locations, exception messages and arbitrary data out of the emergency file.
+                foreach (var frame in new StackTrace(exception, fNeedFileInfo: false).GetFrames().Take(MaximumEmergencyStackFrames))
+                {
+                    var method = frame.GetMethod();
+                    if (method is not null)
+                    {
+                        var name = $"{method.DeclaringType?.FullName}.{method.Name}";
+                        writer.WriteLine(name[..Math.Min(name.Length, 128)]);
+                    }
+                }
                 writer.Flush();
                 stream.Flush(flushToDisk: true);
             }

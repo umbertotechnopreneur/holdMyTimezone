@@ -118,15 +118,13 @@ internal sealed class WindowPlacementService : IDisposable
     /// <summary>Lets the composition root report a failed native snap without interrupting free movement.</summary>
     internal static event Func<Window, Exception, Task>? SnappingFailed;
 
-    /// <summary>Signals activation of a workspace surface so the app can raise its open peers.</summary>
-    internal static event Action<long>? WorkspaceWindowActivated;
-
     /// <summary>Snapshots the already-created peers on the UI dispatcher without reopening persisted workspace entries.</summary>
     internal static IReadOnlyList<long> GetOpenPeerWindowHandles(long foregroundWindowHandle) => s_preservingWorkspace
         ? []
         : ActivePlacements
             .Where(placement => !placement._disposed && placement._placementReady
                 && !placement._closeSaveStarted && !placement._shutdownPrepared
+                && WorkspaceWindowState.IsRestorable(placement._windowKey)
                 && placement._windowHandle.ToInt64() != foregroundWindowHandle)
             .Select(placement => placement._windowHandle.ToInt64())
             .ToArray();
@@ -269,11 +267,6 @@ internal sealed class WindowPlacementService : IDisposable
         }
 
         ApplyTaskbarVisibility();
-        if (!_disposed && !_closeSaveStarted && !_shutdownPrepared && !s_preservingWorkspace
-            && _windowKey is not WindowStateKeys.Dialog and not WindowStateKeys.WorldClockCityPicker)
-        {
-            WorkspaceWindowActivated?.Invoke(_windowHandle.ToInt64());
-        }
     }
 
     /// <summary>Reconciles presentation with native window state and geometry changes.</summary>
@@ -378,11 +371,7 @@ internal sealed class WindowPlacementService : IDisposable
     {
         try
         {
-            await QueueSaveAsync(CancellationToken.None);
-            if (WorkspaceWindowState.IsRestorable(_windowKey))
-            {
-                await SaveOpenStateAsync(false, CancellationToken.None);
-            }
+            await QueueSaveAsync(CancellationToken.None, closing: true);
 
             _closeSaveCompleted = true;
             // Core can complete synchronously; defer the final close until the original native Closing event unwinds.
@@ -766,7 +755,7 @@ internal sealed class WindowPlacementService : IDisposable
     }
 
     /// <summary>Serializes placement writes and permits a later retry after a failed save.</summary>
-    private Task QueueSaveAsync(CancellationToken cancellationToken)
+    private Task QueueSaveAsync(CancellationToken cancellationToken, bool closing = false)
     {
         if (_pendingSave.IsFaulted || _pendingSave.IsCanceled)
         {
@@ -774,7 +763,7 @@ internal sealed class WindowPlacementService : IDisposable
             _pendingSave = Task.CompletedTask;
         }
 
-        _pendingSave = PersistAsync(_pendingSave, cancellationToken);
+        _pendingSave = PersistAsync(_pendingSave, cancellationToken, closing);
         return _pendingSave;
     }
 
@@ -803,11 +792,7 @@ internal sealed class WindowPlacementService : IDisposable
     {
         try
         {
-            await QueueSaveAsync(cancellationToken);
-            if (WorkspaceWindowState.IsRestorable(_windowKey))
-            {
-                await SaveOpenStateAsync(false, cancellationToken);
-            }
+            await QueueSaveAsync(cancellationToken, closing: true);
 
             _closeSaveCompleted = true;
         }
@@ -820,7 +805,7 @@ internal sealed class WindowPlacementService : IDisposable
     }
 
     /// <summary>Waits for earlier persistence and restoration before saving current placement.</summary>
-    private async Task PersistAsync(Task previousSave, CancellationToken cancellationToken)
+    private async Task PersistAsync(Task previousSave, CancellationToken cancellationToken, bool closing)
     {
         await previousSave;
         if (_restoreTask is { } restoreTask)
@@ -844,21 +829,23 @@ internal sealed class WindowPlacementService : IDisposable
         {
             return;
         }
+        bool? isOpen = WorkspaceWindowState.IsRestorable(_windowKey)
+            ? !closing && WorkspaceWindowState.IsOpenWhileAlive(_windowKey, _appWindow.IsVisible)
+            : null;
         if (_placementReady)
         {
             var result = await _application.SaveWindowStateAsync(
                 _windowKey,
                 _windowHandle.ToInt64(),
-                cancellationToken);
+                cancellationToken, isOpen);
             if (!result.Succeeded)
             {
                 throw new InvalidOperationException($"Window state could not be saved ({result.Code}).");
             }
         }
-
-        if (WorkspaceWindowState.IsRestorable(_windowKey))
+        else if (isOpen is { } open)
         {
-            await SaveOpenStateAsync(WorkspaceWindowState.IsOpenWhileAlive(_windowKey, _appWindow.IsVisible), cancellationToken);
+            await SaveOpenStateAsync(open, cancellationToken);
         }
     }
 

@@ -235,7 +235,8 @@ internal sealed class WorldClockApplicationService : IDisposable
     /// <summary>Validates the provider key before writing it to the Windows environment.</summary>
     internal async Task<OperationResult<string>> SetWeatherKeyAsync(
         string secret,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<bool>? canCommit = null)
     {
         var secretValue = secret?.Trim() ?? string.Empty;
         if (!OpenWeatherCurrentProvider.IsPlausibleApiKey(secretValue))
@@ -280,6 +281,12 @@ internal sealed class WorldClockApplicationService : IDisposable
 
             // Only a provider-accepted key reaches the Windows environment store; it is never persisted or logged elsewhere.
             // Environment-write failures propagate because there is no safe fallback that could claim the key was stored.
+            cancellationToken.ThrowIfCancellationRequested();
+            if (canCommit is not null && !canCommit())
+            {
+                return OperationResult<string>.Failure("operation.cancelled", "OperationCancelled");
+            }
+
             _setApiKey(OpenWeatherCurrentProvider.ApiKeyEnvironmentVariable, secretValue);
             _worldClocks.InvalidateCurrentWeatherConfiguration();
             return OperationResult<string>.Success(

@@ -22,4 +22,25 @@ public sealed record AvailabilityPdfRequest(AvailabilityPlannerSnapshot Snapshot
     public AvailabilityPdfMargins Margins { get; init; } = AvailabilityPdfMargins.Narrow;
     /// <summary>Gets the proposed PDF file name.</summary>
     public string FileName { get; init; } = string.Empty;
+
+    /// <summary>Checks that the projection contains a contiguous interval with the requested duration.</summary>
+    public bool CoversRequestedInterval()
+    {
+        if (Hours is not (16 or 24) || StartUtc.UtcTicks > DateTimeOffset.MaxValue.UtcTicks - TimeSpan.FromHours(Hours).Ticks)
+        {
+            return false;
+        }
+
+        var end = StartUtc.ToUniversalTime().AddHours(Hours);
+        var next = StartUtc;
+        foreach (var row in Snapshot.Rows)
+        {
+            if (row.StartUtc < StartUtc) continue;
+            if (row.StartUtc != next || row.EndUtc <= next || row.EndUtc > end) return false;
+            next = row.EndUtc;
+            if (next == end) return true;
+        }
+
+        return false;
+    }
 }

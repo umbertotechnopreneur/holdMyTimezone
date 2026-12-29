@@ -216,7 +216,8 @@ public sealed class RuntimeClient : IHoldMyTimezoneApplication
         HoldMyTimezone.Services.AvailabilityPdfExportService.ExportAsync(ownerWindowHandle, request, cancellationToken);
     /// <inheritdoc />
     public Task<OperationResult<AvailabilityPlannerSnapshot>> GetAvailabilityPlannerAsync(AvailabilityPlannerRequest request, CancellationToken cancellationToken) =>
-        SendAsync<AvailabilityPlannerSnapshot>(RuntimeOperation.PlannerGetV1, request, cancellationToken, WorldClockQueryTimeout);
+        SendAsync<AvailabilityPlannerSnapshot>(RuntimeOperation.PlannerGetV1, request, cancellationToken,
+            request.IncludeObservations ? WorldClockQueryTimeout : LocalProjectionTimeout);
 
     /// <inheritdoc />
     public Task<OperationResult<AvailabilitySchedule>> SaveAvailabilityScheduleAsync(AvailabilitySchedule schedule, CancellationToken cancellationToken) =>
@@ -240,7 +241,8 @@ public sealed class RuntimeClient : IHoldMyTimezoneApplication
 
     #region Fields
     private static readonly TimeSpan StartupMutationTimeout = TimeSpan.FromMinutes(2);
-    internal static readonly TimeSpan WorldClockQueryTimeout = TimeSpan.FromSeconds(15);
+    internal static readonly TimeSpan WorldClockQueryTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan LocalProjectionTimeout = TimeSpan.FromSeconds(15);
     internal static readonly TimeSpan WorldClockWeatherKeyTimeout = TimeSpan.FromSeconds(15);
     private readonly RuntimeEndpoint _endpoint;
     private readonly TimeSpan _timeout;
@@ -274,18 +276,20 @@ public sealed class RuntimeClient : IHoldMyTimezoneApplication
 
     /// <inheritdoc />
     public Task<OperationResult<CelestialSnapshot>> GetCelestialAsync(CelestialRequest request, CancellationToken cancellationToken) =>
-        SendAsync<CelestialSnapshot>(RuntimeOperation.CelestialGetV1, request, cancellationToken);
+        SendAsync<CelestialSnapshot>(RuntimeOperation.CelestialGetV1, request, cancellationToken,
+            request.IncludeSatellites || (request.IncludeAgenda && request.IncludeSpaceWeather) ? WorldClockQueryTimeout : LocalProjectionTimeout);
 
     /// <inheritdoc />
     public Task<OperationResult<CelestialMonth>> GetCelestialMonthAsync(CelestialMonthRequest request, CancellationToken cancellationToken) =>
-        SendAsync<CelestialMonth>(RuntimeOperation.CelestialMonthV1, request, cancellationToken, WorldClockQueryTimeout);
+        SendAsync<CelestialMonth>(RuntimeOperation.CelestialMonthV1, request, cancellationToken,
+            request.IncludeSpaceWeather ? WorldClockQueryTimeout : LocalProjectionTimeout);
 
     /// <inheritdoc />
     public Task<OperationResult<CelestialMapImage>> GetCelestialMapAsync(CelestialMapRequest request, CancellationToken cancellationToken) =>
-        SendAsync<CelestialMapImage>(RuntimeOperation.CelestialMapV1, request, cancellationToken);
+        SendAsync<CelestialMapImage>(RuntimeOperation.CelestialMapV1, request, cancellationToken, LocalProjectionTimeout);
     /// <inheritdoc />
     public Task<OperationResult<WorldMapTextures>> GetWorldMapTexturesAsync(CancellationToken cancellationToken) =>
-        SendAsync<WorldMapTextures>(RuntimeOperation.WorldMapTexturesV1, null, cancellationToken);
+        SendAsync<WorldMapTextures>(RuntimeOperation.WorldMapTexturesV1, null, cancellationToken, LocalProjectionTimeout);
     /// <inheritdoc />
     public Task<OperationResult<WorldClockSnapshot>> ConvertWorldClocksAsync(WorldClockConversionRequest request, CancellationToken cancellationToken) =>
         SendAsync<WorldClockSnapshot>(RuntimeOperation.WorldClocksConvertV2, request, cancellationToken);
@@ -325,7 +329,8 @@ public sealed class RuntimeClient : IHoldMyTimezoneApplication
     /// <inheritdoc />
     public Task<OperationResult<int>> RevealOpenWindowsAsync(WindowRevealRequest request, CancellationToken cancellationToken) => SendAsync<int>(RuntimeOperation.WindowRevealOpenV1, request, cancellationToken);
     /// <inheritdoc />
-    public Task<OperationResult<WindowState>> SaveWindowStateAsync(string windowKey, long windowHandle, CancellationToken cancellationToken) => SendAsync<WindowState>(RuntimeOperation.WindowStateSave, new { windowKey, windowHandle }, cancellationToken);
+    public Task<OperationResult<WindowState>> SaveWindowStateAsync(string windowKey, long windowHandle, CancellationToken cancellationToken, bool? isOpen = null) =>
+        SendAsync<WindowState>(RuntimeOperation.WindowStateSave, new { windowKey, windowHandle, isOpen }, cancellationToken);
     /// <inheritdoc />
     public Task<OperationResult<bool>> SetWindowOpenStateAsync(string windowKey, bool isOpen, CancellationToken cancellationToken) => SendAsync<bool>(RuntimeOperation.WindowOpenStateSet, new { windowKey, isOpen }, cancellationToken);
     /// <inheritdoc />
@@ -367,12 +372,22 @@ public sealed class RuntimeClient : IHoldMyTimezoneApplication
                 return OperationResult<T>.Failure("ipc.protocol.unsupported", "IpcProtocolUnsupported");
             }
 
-            var value = response.Payload is null ? default : JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(response.Payload, RuntimeProtocol.SerializerOptions), RuntimeProtocol.SerializerOptions);
+            if (response.RequestId != request.RequestId)
+            {
+                _logger.LogWarning("Runtime response did not match the pending operation. Operation={Operation}", wireName);
+                return OperationResult<T>.Failure("ipc.response.mismatch", "RuntimeOperationFailed");
+            }
+
+            var value = response.Payload is JsonElement payloadElement
+                ? payloadElement.Deserialize<T>(RuntimeProtocol.SerializerOptions)
+                : default;
             return new OperationResult<T>(response.Succeeded, response.Code, response.MessageKey, value, response.Issues);
         }
         catch (OperationCanceledException)
         {
-            return OperationResult<T>.Failure(cancellationToken.IsCancellationRequested ? "operation.cancelled" : "runtime.unavailable", cancellationToken.IsCancellationRequested ? "OperationCancelled" : "RuntimeUnavailable");
+            return cancellationToken.IsCancellationRequested
+                ? OperationResult<T>.Failure("operation.cancelled", "OperationCancelled")
+                : OperationResult<T>.Failure("runtime.timeout", "RuntimeTimeout");
         }
         catch (Exception exception)
         {

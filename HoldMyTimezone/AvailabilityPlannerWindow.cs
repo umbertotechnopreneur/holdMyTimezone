@@ -20,6 +20,8 @@ internal sealed class AvailabilityPlannerWindow : Window
     private readonly WindowPlacementService _placement;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly DispatcherQueueTimer _refresh;
+    private DateTimeOffset _lastFullRefreshUtc;
+    private bool _refreshPaused;
     private LocalizationService _strings = new("system");
     private readonly AvailabilityPlannerSession _session = new();
     private CancellationTokenSource? _request;
@@ -77,6 +79,7 @@ internal sealed class AvailabilityPlannerWindow : Window
         _refresh = DispatcherQueue.CreateTimer();
         _refresh.Interval = TimeSpan.FromMinutes(1);
         _refresh.Tick += Refresh_Tick;
+        AppWindow.Changed += WindowPresentationChanged;
         _planner.ReferenceEdited += ReferenceEdited;
         _planner.CurrentTimeRequested += CurrentTimeRequested;
         _planner.ScheduleRequested += EditSchedule;
@@ -126,6 +129,13 @@ internal sealed class AvailabilityPlannerWindow : Window
     /// <summary>Closes after the composition root has retained the open workspace.</summary>
     internal void CloseForShutdown() { _lifetime.Cancel(); Close(); }
 
+    /// <summary>Releases an incomplete window without overwriting its saved placement.</summary>
+    internal void CloseAfterFailedOpening()
+    {
+        _placement.Dispose();
+        CloseForShutdown();
+    }
+
     private async void Loaded(object sender, RoutedEventArgs args)
     {
         if (_loaded) return;
@@ -134,7 +144,7 @@ internal sealed class AvailabilityPlannerWindow : Window
         {
             await _placement.RestoreAsync(_root, _lifetime.Token);
             await RefreshAsync(navigate: true);
-            if (!_closed) _refresh.Start();
+            if (!_closed && CanRefreshPeriodically()) _refresh.Start();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception error) { Report(error); }
@@ -156,7 +166,36 @@ internal sealed class AvailabilityPlannerWindow : Window
 
     private async void Refresh_Tick(DispatcherQueueTimer sender, object args)
     {
-        if (!_editing && _request is null) await RefreshAsync();
+        if (_editing || _request is not null || !CanRefreshPeriodically()) return;
+        var now = DateTimeOffset.UtcNow;
+        if (now - _lastFullRefreshUtc < TimeSpan.FromMinutes(10) && _session.TryAdvanceNow(now))
+        {
+            _planner.UpdateNow(_session.Snapshot!);
+            return;
+        }
+
+        await RefreshAsync();
+    }
+
+    private bool CanRefreshPeriodically() => !_closed && AppWindow.IsVisible &&
+        AppWindow.Presenter is not Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized };
+
+    private async void WindowPresentationChanged(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowChangedEventArgs args)
+    {
+        if (!_loaded || _closed) return;
+        if (!CanRefreshPeriodically())
+        {
+            _refreshPaused = true;
+            _refresh.Stop();
+            return;
+        }
+
+        if (_refreshPaused)
+        {
+            _refreshPaused = false;
+            _refresh.Start();
+            if (!_editing && _request is null) await RefreshAsync();
+        }
     }
 
     private Task RefreshAsync(bool navigate = false) =>
@@ -170,16 +209,30 @@ internal sealed class AvailabilityPlannerWindow : Window
         _progress.Visibility = Visibility.Visible;
         try
         {
-            var result = await _application.GetAvailabilityPlannerAsync(request, pending.Token);
+            var loadLocalFirst = _session.Snapshot is null || navigate;
+            var result = await _application.GetAvailabilityPlannerAsync(
+                request with { IncludeObservations = !loadLocalFirst }, pending.Token);
             if (pending.IsCancellationRequested || _closed || !ReferenceEquals(_request, pending)) return;
             if (!result.Succeeded || result.Value is null)
             {
-                _status.Severity = InfoBarSeverity.Warning; _status.Message = _strings.Translate(result.MessageKey); _status.IsOpen = true;
+                _status.Severity = InfoBarSeverity.Warning; _status.Message = _strings.TranslateOperationMessage(result.MessageKey); _status.IsOpen = true;
                 return;
             }
             _status.IsOpen = false;
+            _lastFullRefreshUtc = DateTimeOffset.UtcNow;
             _session.Apply(result.Value);
             _planner.Apply(result.Value, _strings, navigate);
+            if (loadLocalFirst)
+            {
+                _progress.Visibility = Visibility.Collapsed;
+                var enriched = await _application.GetAvailabilityPlannerAsync(request, pending.Token);
+                if (!pending.IsCancellationRequested && !_closed && ReferenceEquals(_request, pending) &&
+                    enriched.Succeeded && enriched.Value is { } refreshed)
+                {
+                    _session.Apply(refreshed);
+                    _planner.Apply(refreshed, _strings, navigate: false);
+                }
+            }
         }
         catch (OperationCanceledException) when (pending.IsCancellationRequested) { }
         catch (Exception error) { if (!_closed) Report(error); }
@@ -209,14 +262,50 @@ internal sealed class AvailabilityPlannerWindow : Window
                 PrimaryButtonText = _strings.Translate("Planner.Save"),
                 CloseButtonText = _strings.Translate("Planner.Cancel")
             };
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary && !_closed)
+            var saving = false;
+            dialog.PrimaryButtonClick += async (_, args) =>
             {
-                var result = await _application.SaveAvailabilityScheduleAsync(editor.GetSchedule(), _lifetime.Token);
-                if (_closed) return;
-                if (!result.Succeeded)
-                { _status.Message = _strings.Translate(result.MessageKey); _status.Severity = InfoBarSeverity.Warning; _status.IsOpen = true; }
-                else await RefreshAsync();
-            }
+                if (saving)
+                {
+                    args.Cancel = true;
+                    return;
+                }
+
+                saving = true;
+                var deferral = args.GetDeferral();
+                try
+                {
+                    if (!editor.TryGetSchedule(out var schedule))
+                    {
+                        args.Cancel = true;
+                        editor.ShowValidation(_strings.Translate("Planner.InvalidSchedule"));
+                        return;
+                    }
+
+                    var result = await _application.SaveAvailabilityScheduleAsync(schedule, _lifetime.Token);
+                    if (!result.Succeeded && !_closed)
+                    {
+                        args.Cancel = true;
+                        editor.ShowValidation(_strings.TranslateOperationMessage(result.MessageKey));
+                    }
+                }
+                catch (OperationCanceledException) when (_closed || _lifetime.IsCancellationRequested)
+                {
+                    args.Cancel = true;
+                }
+                catch (Exception error)
+                {
+                    args.Cancel = true;
+                    ApplicationErrorService.Record(error, "PlannerSchedule");
+                    if (!_closed) editor.ShowValidation(_strings.Translate("Operations.Status.Failed.Title"));
+                }
+                finally
+                {
+                    saving = false;
+                    deferral.Complete();
+                }
+            };
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary && !_closed) await RefreshAsync();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception error) { if (!_closed) Report(error); }
@@ -243,7 +332,7 @@ internal sealed class AvailabilityPlannerWindow : Window
             else
             {
                 _planner.SetFirstDayOfWeek(_firstDay);
-                _status.Message = _strings.Translate(result.MessageKey);
+                _status.Message = _strings.TranslateOperationMessage(result.MessageKey);
                 _status.Severity = InfoBarSeverity.Error; _status.IsOpen = true;
             }
         }
@@ -268,7 +357,7 @@ internal sealed class AvailabilityPlannerWindow : Window
             if (_closed) return;
             if (!result.Succeeded || result.Value is null)
             {
-                _status.Message = _strings.Translate(result.MessageKey);
+                _status.Message = _strings.TranslateOperationMessage(result.MessageKey);
                 _status.Severity = InfoBarSeverity.Error;
                 _status.IsOpen = true;
                 return;
@@ -307,7 +396,7 @@ internal sealed class AvailabilityPlannerWindow : Window
             }
             else
             {
-                _status.Message = _strings.Translate(result.MessageKey);
+                _status.Message = _strings.TranslateOperationMessage(result.MessageKey);
                 _status.Severity = InfoBarSeverity.Error;
                 _status.IsOpen = true;
             }
@@ -339,7 +428,7 @@ internal sealed class AvailabilityPlannerWindow : Window
             }
             else
             {
-                _status.Message = _strings.Translate(result.MessageKey);
+                _status.Message = _strings.TranslateOperationMessage(result.MessageKey);
                 _status.Severity = InfoBarSeverity.Error;
                 _status.IsOpen = true;
             }
@@ -418,6 +507,38 @@ internal sealed class AvailabilityPlannerWindow : Window
         _planner.SetExportBusy(true);
         try
         {
+            if (!request.CoversRequestedInterval())
+            {
+                var alternative = request.Snapshot.Rows.Reverse()
+                    .Where(row => row.StartUtc < request.StartUtc)
+                    .Select(row => request with { StartUtc = row.StartUtc })
+                    .FirstOrDefault(candidate => candidate.CoversRequestedInterval());
+                if (alternative is null)
+                {
+                    _status.Message = _strings.Translate("Planner.PdfInsufficientCoverage");
+                    _status.Severity = InfoBarSeverity.Warning;
+                    _status.IsOpen = true;
+                    return;
+                }
+
+                var confirm = new ContentDialog
+                {
+                    XamlRoot = _root.XamlRoot,
+                    RequestedTheme = _root.ActualTheme,
+                    Title = _strings.Translate("Planner.ExportPdf"),
+                    Content = new TextBlock
+                    {
+                        Text = _strings.Format("Planner.PdfAlternateStart", request.Hours,
+                            alternative.StartUtc.ToUniversalTime().ToString("g", _strings.Culture)),
+                        TextWrapping = TextWrapping.Wrap
+                    },
+                    PrimaryButtonText = _strings.Translate("Dialog.Ok"),
+                    CloseButtonText = _strings.Translate("Dialog.Cancel")
+                };
+                if (await confirm.ShowAsync() != ContentDialogResult.Primary || _closed) return;
+                request = alternative;
+            }
+
             var options = await ChoosePdfOptionsAsync(request);
             if (options is null || _closed) return;
             var result = await _application.ExportAvailabilityPdfAsync(_placement.OwnerWindowHandle, options, _lifetime.Token);
@@ -451,7 +572,7 @@ internal sealed class AvailabilityPlannerWindow : Window
             }
             else if (!result.Succeeded)
             {
-                _status.Message = _strings.Translate(result.MessageKey);
+                _status.Message = _strings.TranslateOperationMessage(result.MessageKey);
                 _status.Severity = InfoBarSeverity.Error;
                 _status.IsOpen = true;
             }
@@ -483,7 +604,7 @@ internal sealed class AvailabilityPlannerWindow : Window
                 if (!result.Succeeded || result.Value is null)
                 {
                     _planner.SetColumnWidthPreferences(_homeColumnWidth, _columnWidth);
-                    _status.Message = _strings.Translate(result.MessageKey);
+                    _status.Message = _strings.TranslateOperationMessage(result.MessageKey);
                     _status.Severity = InfoBarSeverity.Error;
                     _status.IsOpen = true;
                     continue;
@@ -514,6 +635,7 @@ internal sealed class AvailabilityPlannerWindow : Window
     private void OnClosed(object sender, WindowEventArgs args)
     {
         _closed = true; _refresh.Stop(); _refresh.Tick -= Refresh_Tick;
+        AppWindow.Changed -= WindowPresentationChanged;
         _lifetime.Cancel(); _request?.Cancel(); _placement.Dispose();
         _planner.ReferenceEdited -= ReferenceEdited; _planner.CurrentTimeRequested -= CurrentTimeRequested;
         _planner.ScheduleRequested -= EditSchedule; _planner.WeatherSetupRequested -= ShowWeatherSetup;

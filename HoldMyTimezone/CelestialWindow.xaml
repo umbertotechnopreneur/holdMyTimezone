@@ -82,6 +82,7 @@ VBWR E -->
             <Grid Grid.Row="0">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
                 <SelectorBar x:Name="AgendaViewMode" Margin="0,0,0,6" Visibility="Collapsed"
@@ -89,7 +90,8 @@ VBWR E -->
                     <SelectorBarItem x:Name="MonthMode" />
                     <SelectorBarItem x:Name="TimelineMode" />
                 </SelectorBar>
-                <Grid x:Name="SurfaceGrid" Grid.Row="1">
+                <InfoBar x:Name="HolidayCoverageBar" Grid.Row="1" IsClosable="False" Severity="Informational" />
+                <Grid x:Name="SurfaceGrid" Grid.Row="2">
                     <controls:LocalSkyControl x:Name="SkyControl" Visibility="Collapsed" />
                     <controls:CelestialMapControl x:Name="EarthControl" Visibility="Collapsed" />
                     <controls:MonthCalendarControl x:Name="MonthCalendar" Visibility="Collapsed" />

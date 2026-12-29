@@ -132,8 +132,16 @@ internal sealed partial class CelestialWindow : Window
         ArgumentNullException.ThrowIfNull(settings);
         _strings = new LocalizationService(settings.UiLanguage);
         _agendaSettings = settings;
-        _pendingRender = null;
-        _displayedRender = null;
+        if (_windowKey != WindowStateKeys.CelestialMap)
+        {
+            _pendingRender = null;
+            _displayedRender = null;
+        }
+        else
+        {
+            EarthControl.ApplyLanguage(_strings);
+            SetStatus("Celestial.Map.Note");
+        }
         Title = T(_windowKey switch
         {
             WindowStateKeys.LocalSky => "Celestial.Sky.Title",
@@ -512,7 +520,8 @@ internal sealed partial class CelestialWindow : Window
         {
             if (monthRequest is not null)
             {
-                var result = await _application.GetCelestialMonthAsync(monthRequest, cancellation.Token);
+                var result = await _application.GetCelestialMonthAsync(
+                    monthRequest with { IncludeSpaceWeather = false }, cancellation.Token);
                 cancellation.Token.ThrowIfCancellationRequested();
                 if (!result.Succeeded || result.Value is null)
                 {
@@ -520,6 +529,16 @@ internal sealed partial class CelestialWindow : Window
                     return;
                 }
                 MonthCalendar.SetEvents(result.Value);
+                ShowHolidayCoverage(result.Value.HolidayCoverage);
+                _displayedRender = requestKey;
+                LoadingIndicator.IsActive = false;
+                LoadingIndicator.Visibility = Visibility.Collapsed;
+                var enrichedMonth = await _application.GetCelestialMonthAsync(monthRequest, cancellation.Token);
+                cancellation.Token.ThrowIfCancellationRequested();
+                if (enrichedMonth.Succeeded && enrichedMonth.Value is { } updatedMonth)
+                {
+                    MonthCalendar.SetEvents(updatedMonth);
+                }
             }
             else if (isMap)
             {
@@ -545,7 +564,11 @@ internal sealed partial class CelestialWindow : Window
             else
             {
                 // Core returns observer positions and city-local event times. No UI astronomy or time-zone I/O is required.
-                var request = new CelestialRequest(selectedCity!.CityId, snapshot.InstantUtc) { IncludeAgenda = !isLocalSky };
+                var request = new CelestialRequest(selectedCity!.CityId, snapshot.InstantUtc)
+                {
+                    IncludeAgenda = !isLocalSky,
+                    IncludeSpaceWeather = false
+                };
                 var result = await _application.GetCelestialAsync(request, cancellation.Token);
                 cancellation.Token.ThrowIfCancellationRequested();
                 if (!result.Succeeded || result.Value is null)
@@ -578,9 +601,20 @@ internal sealed partial class CelestialWindow : Window
                 else
                 {
                     RenderAgenda(result.Value);
+                    ShowHolidayCoverage(result.Value.HolidayCoverage);
                     RenderZodiac(result.Value.Zodiac);
                     AgendaScroll.Visibility = Visibility.Visible;
                     SetStatus("Celestial.Agenda.Note");
+                    _displayedRender = requestKey;
+                    LoadingIndicator.IsActive = false;
+                    LoadingIndicator.Visibility = Visibility.Collapsed;
+                    var enrichedAgenda = await _application.GetCelestialAsync(
+                        request with { IncludeSpaceWeather = true }, cancellation.Token);
+                    cancellation.Token.ThrowIfCancellationRequested();
+                    if (enrichedAgenda.Succeeded && enrichedAgenda.Value is { } updatedAgenda)
+                    {
+                        RenderAgenda(updatedAgenda);
+                    }
                 }
             }
 
@@ -594,9 +628,9 @@ internal sealed partial class CelestialWindow : Window
         {
             if (!_closed && !cancellation.IsCancellationRequested)
             {
-                if (isLocalSky && _displayedRender == requestKey)
+                if (_displayedRender == requestKey)
                 {
-                    ApplicationErrorService.Record(exception, "LocalSkySatellites");
+                    ApplicationErrorService.Record(exception, "OptionalCelestialData");
                 }
                 else
                 {
@@ -1245,13 +1279,25 @@ internal sealed partial class CelestialWindow : Window
         ClearRenderedContent();
         EmptyState.Text = T("Celestial.Unavailable");
         EmptyState.Visibility = Visibility.Visible;
-        var message = exception is null ? T(key) : $"{T(key)} ({exception.GetType().Name})";
+        var message = _strings.TranslateOperationMessage(key);
         _dialogs.Notifications.ShowError(NotificationBanner, Title, message);
     }
 
     /// <summary>Clears stale visuals before displaying an unrelated projection.</summary>
+    private void ShowHolidayCoverage(CelestialHolidayCoverage? coverage)
+    {
+        HolidayCoverageBar.IsOpen = coverage is { IncompleteCountries.Count: > 0 };
+        if (coverage is not { IncompleteCountries.Count: > 0 }) return;
+
+        HolidayCoverageBar.Message = coverage.HasAnyCoverage
+            ? _strings.Format("Calendar.HolidayCoveragePartial", string.Join(_strings.Culture.TextInfo.ListSeparator + " ",
+                coverage.IncompleteCountries.Select(code => T("Calendar.Country." + code))))
+            : T("Calendar.HolidayCoverageUnavailable");
+    }
+
     private void ClearRenderedContent()
     {
+        HolidayCoverageBar.IsOpen = false;
         _displayedRender = null;
         _skySnapshot = null;
         SkyControl.Visibility = Visibility.Collapsed;

@@ -9,10 +9,10 @@ this inventory does not relicense third-party material as MIT.
 This file inventories the direct `PackageReference` dependencies declared in
 tracked `.csproj` files and distributed world-clock data/media assets.
 
-- NuGet scope: direct dependencies declared in tracked project files as of 2026-09-17. Transitive NuGet packages are not included yet.
+- NuGet scope covers direct dependencies declared in the tracked project files. Transitive packages are outside this source inventory.
 - Source of truth: repository `*.csproj` files, official NuGet package metadata, and installed package license/notice files.
 - Special cases: packages that publish a bundled license file instead of a NuGet SPDX expression are called out explicitly below.
-- Binary-release boundary: before distributing a self-contained installer, generate and package notices for the complete published runtime closure, including transitive NuGet/runtime/native components. This source inventory alone is not a complete binary-distribution notice bundle.
+- When distributing binaries, include notices for the published runtime closure, including redistributed transitive and native components.
 
 ## Summary
 
@@ -44,30 +44,36 @@ Microsoft Defender scanned the staged archive and extracted files with
 `MpCmdRun.exe -Scan -ScanType 3 -File <staged-import-directory>` on 2026-10-22;
 the command completed with exit code 0 and reported no threats.
 
-Historical component names in the following inventory refer to the earlier TrackMeUp codebase; current dependencies are declared in the project files.
+The following direct runtime package references apply to the Windows x64 and ARM64 targets. The framework-dependent distribution also requires the shared .NET and Windows App Runtime.
 
-| Package | Badges | License / terms | Used by |
-| --- | --- | --- | --- |
-| [CosineKitty.AstronomyEngine 2.1.19](https://www.nuget.org/packages/CosineKitty.AstronomyEngine/2.1.19) | NuGet | [MIT](https://github.com/cosinekitty/astronomy/blob/v2.1.19/LICENSE) | TrackMeUp.Core; shared solar/lunar/planet ephemerides, rise/set, twilight, lunar quarters and seasons |
-| [Lucene.Net](https://www.nuget.org/packages/Lucene.Net/4.8.0-beta00018) | [![NuGet](https://img.shields.io/nuget/v/Lucene.Net?label=NuGet)](https://www.nuget.org/packages/Lucene.Net/4.8.0-beta00018) [![License](https://img.shields.io/badge/license-Apache-2.0-orange)](https://licenses.nuget.org/Apache-2.0) | [Apache-2.0](https://licenses.nuget.org/Apache-2.0) (embedded LICENSE.txt) | TrackMeUp.Search |
-| [Lucene.Net.Analysis.Common](https://www.nuget.org/packages/Lucene.Net.Analysis.Common/4.8.0-beta00018) | [![NuGet](https://img.shields.io/nuget/v/Lucene.Net.Analysis.Common?label=NuGet)](https://www.nuget.org/packages/Lucene.Net.Analysis.Common/4.8.0-beta00018) [![License](https://img.shields.io/badge/license-Apache-2.0-orange)](https://licenses.nuget.org/Apache-2.0) | [Apache-2.0](https://licenses.nuget.org/Apache-2.0) (embedded LICENSE.txt) | TrackMeUp.Search |
-| [Microsoft.Data.Sqlite](https://www.nuget.org/packages/Microsoft.Data.Sqlite/10.0.14) | [![NuGet](https://img.shields.io/nuget/v/Microsoft.Data.Sqlite?label=NuGet)](https://www.nuget.org/packages/Microsoft.Data.Sqlite/10.0.14) [![License](https://img.shields.io/badge/license-MIT-green)](https://licenses.nuget.org/MIT) | [MIT](https://licenses.nuget.org/MIT) | TrackMeUp.Core |
-| [Microsoft.Extensions.DependencyInjection](https://www.nuget.org/packages/Microsoft.Extensions.DependencyInjection/10.0.14) | [![NuGet](https://img.shields.io/nuget/v/Microsoft.Extensions.DependencyInjection?label=NuGet)](https://www.nuget.org/packages/Microsoft.Extensions.DependencyInjection/10.0.14) [![License](https://img.shields.io/badge/license-MIT-green)](https://licenses.nuget.org/MIT) | [MIT](https://licenses.nuget.org/MIT) | TrackMeUp |
-| [Microsoft.Extensions.Logging](https://www.nuget.org/packages/Microsoft.Extensions.Logging/10.0.14) | [![NuGet](https://img.shields.io/nuget/v/Microsoft.Extensions.Logging?label=NuGet)](https://www.nuget.org/packages/Microsoft.Extensions.Logging/10.0.14) [![License](https://img.shields.io/badge/license-MIT-green)](https://licenses.nuget.org/MIT) | [MIT](https://licenses.nuget.org/MIT) | TrackMeUp |
-| [Microsoft.Extensions.Logging.Abstractions](https://www.nuget.org/packages/Microsoft.Extensions.Logging.Abstractions/10.0.14) | [![NuGet](https://img.shields.io/nuget/v/Microsoft.Extensions.Logging.Abstractions?label=NuGet)](https://www.nuget.org/packages/Microsoft.Extensions.Logging.Abstractions/10.0.14) [![License](https://img.shields.io/badge/license-MIT-green)](https://licenses.nuget.org/MIT) | [MIT](https://licenses.nuget.org/MIT) | TrackMeUp.Core |
-| [Microsoft.Windows.SDK.BuildTools](https://www.nuget.org/packages/Microsoft.Windows.SDK.BuildTools/10.0.28000.2957) | [![NuGet](https://img.shields.io/nuget/v/Microsoft.Windows.SDK.BuildTools?label=NuGet)](https://www.nuget.org/packages/Microsoft.Windows.SDK.BuildTools/10.0.28000.2957) [![License](https://img.shields.io/badge/license-Microsoft%20Windows%20SDK%20license%20terms-blue)](https://aka.ms/WinSDKLicenseURL) | [Microsoft Windows SDK license terms](https://aka.ms/WinSDKLicenseURL) (nuspec licenseUrl) | TrackMeUp |
-| [Microsoft.WindowsAppSDK](https://www.nuget.org/packages/Microsoft.WindowsAppSDK/2.6.4) | [![NuGet](https://img.shields.io/nuget/v/Microsoft.WindowsAppSDK?label=NuGet)](https://www.nuget.org/packages/Microsoft.WindowsAppSDK/2.6.4) [![License](https://img.shields.io/badge/license-Microsoft%20Software%20License%20Terms-blue)](https://www.nuget.org/packages/Microsoft.WindowsAppSDK/2.6.4) | [Microsoft Software License Terms](https://www.nuget.org/packages/Microsoft.WindowsAppSDK/2.6.4) (bundled license.txt) | TrackMeUp |
-| [Sentry.Extensions.Logging](https://www.nuget.org/packages/Sentry.Extensions.Logging/6.12.1) | [![NuGet](https://img.shields.io/nuget/v/Sentry.Extensions.Logging?label=NuGet)](https://www.nuget.org/packages/Sentry.Extensions.Logging/6.12.1) [![License](https://img.shields.io/badge/license-MIT-green)](https://licenses.nuget.org/MIT) | [MIT](https://licenses.nuget.org/MIT) | TrackMeUp |
-| [Serilog](https://www.nuget.org/packages/Serilog/4.4.0) | [![NuGet](https://img.shields.io/nuget/v/Serilog?label=NuGet)](https://www.nuget.org/packages/Serilog/4.4.0) [![License](https://img.shields.io/badge/license-Apache-2.0-orange)](https://licenses.nuget.org/Apache-2.0) | [Apache-2.0](https://licenses.nuget.org/Apache-2.0) | TrackMeUp |
-| [Serilog.Extensions.Logging](https://www.nuget.org/packages/Serilog.Extensions.Logging/11.0.1) | [![NuGet](https://img.shields.io/nuget/v/Serilog.Extensions.Logging?label=NuGet)](https://www.nuget.org/packages/Serilog.Extensions.Logging/11.0.1) [![License](https://img.shields.io/badge/license-Apache-2.0-orange)](https://licenses.nuget.org/Apache-2.0) | [Apache-2.0](https://licenses.nuget.org/Apache-2.0) | TrackMeUp |
-| [Serilog.Sinks.Console](https://www.nuget.org/packages/Serilog.Sinks.Console/6.1.1) | [![NuGet](https://img.shields.io/nuget/v/Serilog.Sinks.Console?label=NuGet)](https://www.nuget.org/packages/Serilog.Sinks.Console/6.1.1) [![License](https://img.shields.io/badge/license-Apache-2.0-orange)](https://licenses.nuget.org/Apache-2.0) | [Apache-2.0](https://licenses.nuget.org/Apache-2.0) | TrackMeUp |
-| [Serilog.Sinks.File](https://www.nuget.org/packages/Serilog.Sinks.File/8.0.0) | [![NuGet](https://img.shields.io/nuget/v/Serilog.Sinks.File?label=NuGet)](https://www.nuget.org/packages/Serilog.Sinks.File/8.0.0) [![License](https://img.shields.io/badge/license-Apache-2.0-orange)](https://licenses.nuget.org/Apache-2.0) | [Apache-2.0](https://licenses.nuget.org/Apache-2.0) | TrackMeUp |
-| [SGP.NET 1.6.0](https://www.nuget.org/packages/SGP.NET/1.6.0) | NuGet | [MIT](https://licenses.nuget.org/MIT) | TrackMeUp.Core; satellite propagation from public orbital elements |
-| [SkiaSharp](https://www.nuget.org/packages/SkiaSharp/4.154.0) | [![NuGet](https://img.shields.io/nuget/v/SkiaSharp?label=NuGet)](https://www.nuget.org/packages/SkiaSharp/4.154.0) [![License](https://img.shields.io/badge/license-MIT-green)](https://licenses.nuget.org/MIT) | [MIT](https://licenses.nuget.org/MIT) | TrackMeUp.Core |
-| [SkiaSharp.NativeAssets.Win32](https://www.nuget.org/packages/SkiaSharp.NativeAssets.Win32/4.154.0) | [![NuGet](https://img.shields.io/nuget/v/SkiaSharp.NativeAssets.Win32?label=NuGet)](https://www.nuget.org/packages/SkiaSharp.NativeAssets.Win32/4.154.0) [![License](https://img.shields.io/badge/license-MIT-green)](https://licenses.nuget.org/MIT) | [MIT](https://licenses.nuget.org/MIT) | TrackMeUp.Core |
-| [Spectre.Console](https://www.nuget.org/packages/Spectre.Console/0.57.2) | [![NuGet](https://img.shields.io/nuget/v/Spectre.Console?label=NuGet)](https://www.nuget.org/packages/Spectre.Console/0.57.2) [![License](https://img.shields.io/badge/license-MIT-green)](https://licenses.nuget.org/MIT) | [MIT](https://licenses.nuget.org/MIT) | TrackMeUp.Cli |
-| [SQLitePCLRaw.lib.e_sqlite3](https://www.nuget.org/packages/SQLitePCLRaw.lib.e_sqlite3/3.53.3) | [![NuGet](https://img.shields.io/nuget/v/SQLitePCLRaw.lib.e_sqlite3?label=NuGet)](https://www.nuget.org/packages/SQLitePCLRaw.lib.e_sqlite3/3.53.3) [![License](https://img.shields.io/badge/license-Apache-2.0-orange)](https://licenses.nuget.org/Apache-2.0) | [Apache-2.0](https://licenses.nuget.org/Apache-2.0) | TrackMeUp.Core |
-| [System.Drawing.Common](https://www.nuget.org/packages/System.Drawing.Common/10.0.14) | [![NuGet](https://img.shields.io/nuget/v/System.Drawing.Common?label=NuGet)](https://www.nuget.org/packages/System.Drawing.Common/10.0.14) [![License](https://img.shields.io/badge/license-MIT-green)](https://licenses.nuget.org/MIT) | [MIT](https://licenses.nuget.org/MIT) | TrackMeUp.Core |
+| Package | License or terms | Project |
+| --- | --- | --- |
+| [CosineKitty.AstronomyEngine 2.1.19](https://www.nuget.org/packages/CosineKitty.AstronomyEngine/2.1.19) | [MIT](https://github.com/cosinekitty/astronomy/blob/v2.1.19/LICENSE) | HoldMyTimezone.Core |
+| [Microsoft.Data.Sqlite 11.0.1](https://www.nuget.org/packages/Microsoft.Data.Sqlite/11.0.1) | [MIT](https://licenses.nuget.org/MIT) | HoldMyTimezone.Core |
+| [Microsoft.Extensions.DependencyInjection 11.0.1](https://www.nuget.org/packages/Microsoft.Extensions.DependencyInjection/11.0.1) | [MIT](https://licenses.nuget.org/MIT) | HoldMyTimezone |
+| [Microsoft.Extensions.Logging 11.0.1](https://www.nuget.org/packages/Microsoft.Extensions.Logging/11.0.1) | [MIT](https://licenses.nuget.org/MIT) | HoldMyTimezone |
+| [Microsoft.Extensions.Logging.Abstractions 11.0.1](https://www.nuget.org/packages/Microsoft.Extensions.Logging.Abstractions/11.0.1) | [MIT](https://licenses.nuget.org/MIT) | HoldMyTimezone.Core |
+| [Microsoft.Graphics.Win2D 1.4.0](https://www.nuget.org/packages/Microsoft.Graphics.Win2D/1.4.0) | [Microsoft Win2D software license terms](https://www.microsoft.com/web/webpi/eula/eula_win2d_10012014.htm) | HoldMyTimezone |
+| [Microsoft.WindowsAppSDK 2.7.2](https://www.nuget.org/packages/Microsoft.WindowsAppSDK/2.7.2) | [Microsoft Software License Terms](https://www.nuget.org/packages/Microsoft.WindowsAppSDK/2.7.2) | HoldMyTimezone |
+| [NodaTime 3.3.7](https://www.nuget.org/packages/NodaTime/3.3.7) | [Apache-2.0](https://nodatime.org/) | HoldMyTimezone.Core |
+| [Serilog 4.4.2](https://www.nuget.org/packages/Serilog/4.4.2) | [Apache-2.0](https://licenses.nuget.org/Apache-2.0) | HoldMyTimezone |
+| [Serilog.Extensions.Logging 11.0.1](https://www.nuget.org/packages/Serilog.Extensions.Logging/11.0.1) | [Apache-2.0](https://licenses.nuget.org/Apache-2.0) | HoldMyTimezone |
+| [Serilog.Sinks.Console 6.1.2](https://www.nuget.org/packages/Serilog.Sinks.Console/6.1.2) | [Apache-2.0](https://licenses.nuget.org/Apache-2.0) | HoldMyTimezone |
+| [Serilog.Sinks.File 8.0.0](https://www.nuget.org/packages/Serilog.Sinks.File/8.0.0) | [Apache-2.0](https://licenses.nuget.org/Apache-2.0) | HoldMyTimezone |
+| [SGP.NET 1.6.2](https://www.nuget.org/packages/SGP.NET/1.6.2) | [MIT](https://licenses.nuget.org/MIT) | HoldMyTimezone.Core |
+| [SkiaSharp 4.159.0](https://www.nuget.org/packages/SkiaSharp/4.159.0) | [MIT](https://licenses.nuget.org/MIT) | HoldMyTimezone.Core |
+| [SkiaSharp.NativeAssets.Win32 4.159.0](https://www.nuget.org/packages/SkiaSharp.NativeAssets.Win32/4.159.0) | [MIT](https://licenses.nuget.org/MIT) | HoldMyTimezone.Core |
+| [SQLitePCLRaw.lib.e_sqlite3 3.53.3](https://www.nuget.org/packages/SQLitePCLRaw.lib.e_sqlite3/3.53.3) | [Apache-2.0](https://licenses.nuget.org/Apache-2.0) | HoldMyTimezone.Core |
+
+Noda Time includes [upstream notices and acknowledgements](https://github.com/nodatime/nodatime/blob/main/NOTICE.txt).
+
+### Build-only dependency
+
+The Windows SDK build tools provide build-time tooling and are excluded from the in-app runtime inventory.
+
+| Package | License or terms | Project |
+| --- | --- | --- |
+| [Microsoft.Windows.SDK.BuildTools 10.0.28000.3231](https://www.nuget.org/packages/Microsoft.Windows.SDK.BuildTools/10.0.28000.3231) | [Microsoft Windows SDK license terms](https://aka.ms/WinSDKLicenseURL) | HoldMyTimezone |
 
 ## Offline national holidays and Latin sanctoral selection
 
@@ -157,22 +163,22 @@ They are informational coordinate labels, not astrological predictions.
 
 ## Test-Only Dependencies
 
-| Package | Badges | License / terms | Used by |
-| --- | --- | --- | --- |
-| [Microsoft.NET.Test.Sdk](https://www.nuget.org/packages/Microsoft.NET.Test.Sdk/18.11.0) | [![NuGet](https://img.shields.io/nuget/v/Microsoft.NET.Test.Sdk?label=NuGet)](https://www.nuget.org/packages/Microsoft.NET.Test.Sdk/18.11.0) [![License](https://img.shields.io/badge/license-MIT-green)](https://licenses.nuget.org/MIT) | [MIT](https://licenses.nuget.org/MIT) | TrackMeUp.Cli.Tests, TrackMeUp.Core.Tests, TrackMeUp.Presentation.Tests, TrackMeUp.Search.Tests |
-| [Spectre.Console.Testing](https://www.nuget.org/packages/Spectre.Console.Testing/0.57.2) | [![NuGet](https://img.shields.io/nuget/v/Spectre.Console.Testing?label=NuGet)](https://www.nuget.org/packages/Spectre.Console.Testing/0.57.2) [![License](https://img.shields.io/badge/license-MIT-green)](https://licenses.nuget.org/MIT) | [MIT](https://licenses.nuget.org/MIT) | TrackMeUp.Cli.Tests |
-| [xunit](https://www.nuget.org/packages/xunit/2.9.3) | [![NuGet](https://img.shields.io/nuget/v/xunit?label=NuGet)](https://www.nuget.org/packages/xunit/2.9.3) [![License](https://img.shields.io/badge/license-Apache-2.0-orange)](https://licenses.nuget.org/Apache-2.0) | [Apache-2.0](https://licenses.nuget.org/Apache-2.0) | TrackMeUp.Cli.Tests, TrackMeUp.Core.Tests, TrackMeUp.Presentation.Tests, TrackMeUp.Search.Tests |
-| [xunit.runner.visualstudio](https://www.nuget.org/packages/xunit.runner.visualstudio/4.0.1) | [![NuGet](https://img.shields.io/nuget/v/xunit.runner.visualstudio?label=NuGet)](https://www.nuget.org/packages/xunit.runner.visualstudio/4.0.1) [![License](https://img.shields.io/badge/license-Apache-2.0-orange)](https://licenses.nuget.org/Apache-2.0) | [Apache-2.0](https://licenses.nuget.org/Apache-2.0) | TrackMeUp.Cli.Tests, TrackMeUp.Core.Tests, TrackMeUp.Presentation.Tests, TrackMeUp.Search.Tests |
+| Package | License or terms | Project |
+| --- | --- | --- |
+| [Microsoft.NET.Test.Sdk 18.13.0](https://www.nuget.org/packages/Microsoft.NET.Test.Sdk/18.13.0) | [MIT](https://licenses.nuget.org/MIT) | Both test projects |
+| [System.Drawing.Common 11.0.1](https://www.nuget.org/packages/System.Drawing.Common/11.0.1) | [MIT](https://licenses.nuget.org/MIT) | HoldMyTimezone.Core.Tests |
+| [xunit 2.9.3](https://www.nuget.org/packages/xunit/2.9.3) | [Apache-2.0](https://licenses.nuget.org/Apache-2.0) | Both test projects |
+| [xunit.runner.visualstudio 4.0.2](https://www.nuget.org/packages/xunit.runner.visualstudio/4.0.2) | [Apache-2.0](https://licenses.nuget.org/Apache-2.0) | Both test projects |
 
 ## Distributed world-clock data, weather, and media
 
 - Territory weekend conventions in `HoldMyTimezone.Core/Application/RegionalWeekend.cs` reference [Unicode CLDR 48 week data](https://github.com/unicode-org/cldr-json/blob/48.0.0/cldr-json/cldr-core/supplemental/weekData.json). Unicode publishes its data under the [Unicode License v3](https://www.unicode.org/license.txt).
 
-- The Sun and Moon reference photographs in `HoldMyTimezone/Assets/Celestial/` are NASA public-domain U.S. government imagery. Sun credit: NASA/SDO; courtesy of NASA/SDO and the AIA, EVE, and HMI science teams. Moon credit: NASA, Apollo 11. The source pages, exact download URLs, SHA-256 values, framing, and NASA/SDO usage guidance are recorded in [`Celestial/PROVENANCE.md`](HoldMyTimezone/Assets/Celestial/PROVENANCE.md). Preserve the credits; NASA does not endorse TrackMeUp. These third-party photographs are outside the repository MIT grant and outside TrackMeUp Brand Assets.
+- The Sun and Moon reference photographs in `HoldMyTimezone/Assets/Celestial/` are NASA public-domain U.S. government imagery. Sun credit: NASA/SDO; courtesy of NASA/SDO and the AIA, EVE, and HMI science teams. Moon credit: NASA, Apollo 11. The source pages, exact download URLs, SHA-256 values, framing, and NASA/SDO usage guidance are recorded in [`Celestial/PROVENANCE.md`](HoldMyTimezone/Assets/Celestial/PROVENANCE.md). Preserve the credits; NASA does not endorse HoldMyTimezone. These third-party photographs are outside the repository MIT grant and outside HoldMyTimezone Brand Assets.
 - World-clock city coordinates, population, and IANA time zones are derived from [GeoNames cities500](https://download.geonames.org/export/dump/), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-- Optional current observations are supplied directly by OpenWeather under the API key and plan selected by the person running TrackMeUp. OpenWeather data is provider material, is not covered by the repository MIT License, and remains subject to the provider's applicable service, data, attribution, redistribution, and plan terms. The application preserves visible linked provider attribution whenever that weather is shown.
-- `HoldMyTimezone/Assets/WorldClocks/ThirdParty/OpenWeather/ow_logo.svg` is the official OpenWeather attribution mark downloaded from [OpenWeather's published SVG](https://openweathermap.org/payload/api/media/file/ow_logo.svg). Its SHA-256 is `fd0ad613ebcdb5f013df98bf75603c83fe1f3f0a5f677118b99557da8ac9281c`. The mark is third-party provider artwork, not TrackMeUp-authored material, TrackMeUp Brand Assets, or MIT-licensed repository artwork; preserve it unchanged with its attribution when redistributing weather-enabled binaries.
-- The bundled seasonal Urban Wash skyline files and composable atmosphere overlays are TrackMeUp-directed project artwork, not third-party Wikimedia derivatives. They are outside the repository MIT grant and were explicitly authorized by the project owner for public publication on 2026-08-30, as recorded in `HoldMyTimezone/Assets/WorldClocks/PROVENANCE.md`, `HoldMyTimezone/Assets/WorldClocks/Overlays/PROVENANCE.md`, and `ASSET_LICENSING.md`. Exact skyline SHA-256 values are distributed in `ATTRIBUTION.md`, `ATTRIBUTION.json`, and the SQLite catalog.
+- Optional current observations are supplied directly by OpenWeather under the API key and plan selected by the person running HoldMyTimezone. OpenWeather data is provider material, is not covered by the repository MIT License, and remains subject to the provider's applicable service, data, attribution, redistribution, and plan terms. The application preserves visible linked provider attribution whenever that weather is shown.
+- `HoldMyTimezone/Assets/WorldClocks/ThirdParty/OpenWeather/ow_logo.svg` is the official OpenWeather attribution mark downloaded from [OpenWeather's published SVG](https://openweathermap.org/payload/api/media/file/ow_logo.svg). Its SHA-256 is `fd0ad613ebcdb5f013df98bf75603c83fe1f3f0a5f677118b99557da8ac9281c`. The mark is third-party provider artwork, not HoldMyTimezone-authored material, HoldMyTimezone Brand Assets, or MIT-licensed repository artwork; preserve it unchanged with its attribution when redistributing weather-enabled binaries.
+- The bundled seasonal Urban Wash skyline files and composable atmosphere overlays are HoldMyTimezone-directed project artwork, not third-party Wikimedia derivatives. They are outside the repository MIT grant and were explicitly authorized by the project owner for public publication on 2026-08-30, as recorded in `HoldMyTimezone/Assets/WorldClocks/PROVENANCE.md`, `HoldMyTimezone/Assets/WorldClocks/Overlays/PROVENANCE.md`, and `ASSET_LICENSING.md`. Exact skyline SHA-256 values are distributed in `ATTRIBUTION.md`, `ATTRIBUTION.json`, and the SQLite catalog.
 
 Other repository artwork is mapped in [`ASSET_LICENSING.md`](ASSET_LICENSING.md).
 That record distinguishes owner-attested first-party assets from third-party
@@ -180,6 +186,5 @@ media while preserving the separate license scope of each category.
 
 ## Notes
 
-- The three `Lucene.Net*` packages publish an embedded `LICENSE.txt`; this inventory resolves them as `Apache-2.0` from that bundled file.
 - `Microsoft.WindowsAppSDK` publishes a bundled `license.txt` with Microsoft software license terms, not an OSS SPDX expression.
 - `Microsoft.Windows.SDK.BuildTools` does not publish an SPDX license expression in NuGet metadata; this inventory links the package's official Windows SDK license URL.

@@ -21,6 +21,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Xml.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using HoldMyTimezone.Application;
@@ -135,6 +136,27 @@ public sealed class OpenSourceLicenseContractTests
     }
 
     /// <summary>Finds a checked-in fixture by walking upward from the test output to the repository root.</summary>
+    /// <summary>Checks that the displayed runtime packages match direct package references.</summary>
+    [Fact]
+    public void RuntimeLicensesMatchProjectReferences()
+    {
+        var references = new[] { "HoldMyTimezone", "HoldMyTimezone.Core" }
+            .SelectMany(project => XDocument.Load(RepositoryFile(project, project + ".csproj")).Descendants("PackageReference"))
+            .Where(reference => (string?)reference.Attribute("Include") != "Microsoft.Windows.SDK.BuildTools")
+            .Select(reference => (Name: (string?)reference.Attribute("Include"), Version: (string?)reference.Attribute("Version")))
+            .OrderBy(reference => reference.Name, StringComparer.Ordinal);
+        var inventory = ThirdPartyLicenseCatalog.RuntimeDependencies
+            .Select(package => (Name: (string?)package.PackageName, Version: (string?)package.Version))
+            .OrderBy(reference => reference.Name, StringComparer.Ordinal);
+
+        Assert.Equal(references, inventory);
+        var notices = File.ReadAllText(RepositoryFile("THIRD_PARTY_NOTICES.md"));
+        foreach (var (name, version) in inventory)
+        {
+            Assert.Contains($"/packages/{name}/{version}", notices, StringComparison.Ordinal);
+        }
+    }
+
     private static string RepositoryFile(params string[] pathSegments)
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
