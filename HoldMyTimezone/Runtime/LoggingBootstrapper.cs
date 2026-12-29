@@ -36,6 +36,7 @@ internal static class LoggingBootstrapper
     internal const string SupportAppId = "HoldMyTimezone";
 
     private const int RetainedFileCount = 7;
+    private const long MaximumLogFileBytes = 5 * 1024 * 1024;
     private static readonly TimeSpan RetainedFileTime = TimeSpan.FromDays(7);
     private static int _shutdownStarted;
 
@@ -95,6 +96,8 @@ internal static class LoggingBootstrapper
                 configuration.WriteTo.File(
                     Path.Combine(resolved.LogDirectory, "holdmytimezone-.log"),
                     rollingInterval: RollingInterval.Day,
+                    fileSizeLimitBytes: MaximumLogFileBytes,
+                    rollOnFileSizeLimit: true,
                     retainedFileCountLimit: RetainedFileCount,
                     retainedFileTimeLimit: RetainedFileTime,
                     shared: true,

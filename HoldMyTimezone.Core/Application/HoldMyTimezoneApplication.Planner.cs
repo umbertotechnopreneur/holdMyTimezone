@@ -17,8 +17,8 @@ public sealed partial class HoldMyTimezoneApplication
             return OperationResult<AvailabilityPlannerSnapshot>.Failure("planner.invalid", "Planner.InvalidRequest");
         var settings = _settingsSnapshot.Value;
         var currentResult = request.IncludeObservations
-            ? await _worldClockOperations.GetCurrentAsync(cancellationToken).ConfigureAwait(false)
-            : await _worldClockOperations.GetCelestialReferenceAsync(cancellationToken).ConfigureAwait(false);
+            ? await _worldClockOperations.GetCurrentAsync(cancellationToken, settings).ConfigureAwait(false)
+            : await _worldClockOperations.GetCelestialReferenceAsync(cancellationToken, settings).ConfigureAwait(false);
         if (!currentResult.Succeeded || currentResult.Value is not { } current)
         {
             return OperationResult<AvailabilityPlannerSnapshot>.Failure(currentResult.Code, currentResult.MessageKey);
@@ -32,7 +32,7 @@ public sealed partial class HoldMyTimezoneApplication
         var projection = current;
         if (request.ReferenceLocalTime is { } local)
         {
-            var converted = await Task.Run(() => _worldClockOperations.Convert(new(referenceId, local)), cancellationToken).ConfigureAwait(false);
+            var converted = await Task.Run(() => _worldClockOperations.Convert(new(referenceId, local), settings), cancellationToken).ConfigureAwait(false);
             if (!converted.Succeeded || converted.Value is null)
                 return OperationResult<AvailabilityPlannerSnapshot>.Failure(converted.Code, converted.MessageKey, converted.Issues.ToArray());
             projection = converted.Value;

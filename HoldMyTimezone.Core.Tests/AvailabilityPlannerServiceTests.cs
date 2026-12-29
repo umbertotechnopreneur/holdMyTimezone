@@ -63,6 +63,37 @@ public sealed class AvailabilityPlannerServiceTests
         Assert.Equal(AvailabilityState.Available, snapshot.Rows.Single(r => r.StartUtc == instant).Cells[0].State);
     }
 
+    /// <summary>A configured working Sunday uses the same rule for availability and highlighting.</summary>
+    [Fact]
+    public void WorkingSundayIsNotHighlightedAsRestDay()
+    {
+        var instant = new DateTimeOffset(2026, 9, 27, 12, 0, 0, TimeSpan.Zero);
+        var row = Build(instant, Schedule() with { RestDays = [] }).Rows.Single(item => item.StartUtc == instant);
+        Assert.Equal(AvailabilityState.Available, row.Cells[0].State);
+        Assert.False(row.Cells[0].IsNonWorkingDay);
+    }
+
+    /// <summary>A shift started on a workday may finish on a rest day, but a holiday remains unavailable.</summary>
+    [Fact]
+    public void OvernightShiftFinishesOnRestDayAndStopsOnHoliday()
+    {
+        var shift = Schedule() with
+        {
+            Start = new TimeOnly(22, 0),
+            End = new TimeOnly(6, 0),
+            RestDays = [DayOfWeek.Saturday],
+            ReserveBeforeMinutes = 0,
+            ReserveAfterMinutes = 0
+        };
+        var saturday = new DateTimeOffset(2026, 9, 26, 0, 0, 0, TimeSpan.Zero);
+        var overnight = Build(saturday, shift).Rows.Single(row => row.StartUtc == saturday).Cells[0];
+        Assert.Equal(AvailabilityState.Available, overnight.State);
+        Assert.False(overnight.IsNonWorkingDay);
+
+        var christmas = new DateTimeOffset(2026, 12, 25, 0, 0, 0, TimeSpan.Zero);
+        Assert.Equal("Planner.Holiday", Build(christmas, shift).Rows.Single(row => row.StartUtc == christmas).Cells[0].ReasonKey);
+    }
+
     /// <summary>A half-hour offset remains aligned with the same UTC instants.</summary>
     [Fact]
     public void FractionalOffsetAndCurrentWeatherArePreserved()

@@ -39,6 +39,25 @@ public sealed class WindowAppearanceSettingsTests
         }
     }
 
+    /// <summary>A stale opacity editor must not replace another editor's taskbar preference.</summary>
+    [Fact]
+    public void PartialPresentationPatchPreservesConcurrentPreferences()
+    {
+        var original = new AppSettings();
+        var previous = WindowAppearanceSettings.Get(original, WindowStateKeys.WorldClocks);
+        var opacityPatch = WindowAppearanceSettings.CreatePatch(WindowStateKeys.WorldClocks,
+            previous with { OpacityPercent = 75 }, previous);
+        var concurrent = SettingsCatalog.Apply(original, new SettingsPatch(new Dictionary<string, string?>
+        {
+            ["window.world_clocks.show_in_taskbar"] = "false"
+        }));
+        Assert.True(concurrent.Succeeded);
+        var result = SettingsCatalog.Apply(concurrent.Value!, opacityPatch);
+        Assert.True(result.Succeeded);
+        Assert.Equal(75, result.Value!.WorldClockWindowOpacityPercent);
+        Assert.False(result.Value.WorldClockWindowShowInTaskbar);
+    }
+
     /// <summary>Unsupported timetable density values cannot replace persisted preferences.</summary>
     [Theory]
     [InlineData("planner.visible_hours", "12")]

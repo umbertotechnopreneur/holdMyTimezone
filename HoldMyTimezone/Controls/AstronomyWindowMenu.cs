@@ -63,7 +63,7 @@ internal static class AstronomyWindowMenu
         string currentWindowKey,
         Action showMainWindow,
         Func<WindowAppearance> getAppearance,
-        Func<WindowAppearance, Task<bool>> setAppearance,
+        Func<WindowAppearance, WindowAppearance, Task<bool>> setAppearance,
         Action showAppSettings,
         Action? closeWindow = null)
     {
@@ -126,7 +126,8 @@ internal static class AstronomyWindowMenu
             options.IsEnabled = false;
             try
             {
-                _ = await setAppearance(change(getAppearance()));
+                var previous = getAppearance();
+                _ = await setAppearance(previous, change(previous));
             }
             catch (Exception exception)
             {

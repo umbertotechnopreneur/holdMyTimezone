@@ -763,7 +763,7 @@ internal sealed class WindowPlacementService : IDisposable
             _pendingSave = Task.CompletedTask;
         }
 
-        _pendingSave = PersistAsync(_pendingSave, cancellationToken, closing);
+        _pendingSave = PersistAsync(_pendingSave, closing, cancellationToken);
         return _pendingSave;
     }
 
@@ -805,7 +805,7 @@ internal sealed class WindowPlacementService : IDisposable
     }
 
     /// <summary>Waits for earlier persistence and restoration before saving current placement.</summary>
-    private async Task PersistAsync(Task previousSave, CancellationToken cancellationToken, bool closing)
+    private async Task PersistAsync(Task previousSave, bool closing, CancellationToken cancellationToken)
     {
         await previousSave;
         if (_restoreTask is { } restoreTask)

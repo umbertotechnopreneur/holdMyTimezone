@@ -42,6 +42,7 @@ internal static class AvailabilityPlannerService
             .ToArray();
         var calendar = CelestialCalendarCatalog.Current;
         var holidays = calendar.Holidays.GroupBy(h => (h.Country, h.Date)).ToDictionary(g => g.Key, g => g.ToArray());
+        var countries = calendar.Countries.ToDictionary(c => c.Code, StringComparer.Ordinal);
         var cities = projection.Clocks.Select(clock =>
         {
             var schedule = settings.AvailabilitySchedules?.GetValueOrDefault(clock.CityId)
@@ -52,7 +53,6 @@ internal static class AvailabilityPlannerService
         }).ToArray();
         var zones = cities.Select(c => TimeZoneInfo.FindSystemTimeZoneById(c.Clock.TimeZoneId)).ToArray();
         var locations = projection.Map.Cities.ToDictionary(city => city.CityId, StringComparer.Ordinal);
-        var countries = calendar.Countries.ToDictionary(c => c.Code, StringComparer.Ordinal);
         var rows = new List<AvailabilityRow>();
         for (var instant = first; instant < last; instant = instant.AddMinutes(step))
         {
@@ -106,10 +106,9 @@ internal static class AvailabilityPlannerService
 
         bool IsNonWorking(DateTimeOffset local, AvailabilitySchedule schedule, string country)
         {
-            holidays.TryGetValue((country, DateOnly.FromDateTime(local.DateTime)), out var events);
-            if (events?.Any(e => e.Kind == "holiday") == true) return true;
-            if (events?.Any(e => e.Kind == "workday") == true) return false;
-            return schedule.RestDays.Contains(local.DayOfWeek) || RegionalWeekend.IsWeekend(country, local.DayOfWeek);
+            var result = Evaluate(local, schedule, country);
+            return result.State == AvailabilityState.Unavailable &&
+                result.Key is "Planner.PersonalException" or "Planner.Holiday" or "Planner.RestDay";
         }
 
         (AvailabilityState State, string Key, string? Detail) Evaluate(DateTimeOffset local, AvailabilitySchedule schedule, string country)
@@ -122,7 +121,7 @@ internal static class AvailabilityPlannerService
             var holiday = events?.FirstOrDefault(h => h.Kind == "holiday");
             if (holiday is not null) return (AvailabilityState.Unavailable, "Planner.Holiday", holiday.Name);
             var recovery = events?.Any(h => h.Kind == "workday") == true;
-            if (!recovery && schedule.RestDays.Contains(local.DayOfWeek)) return (AvailabilityState.Unavailable, "Planner.RestDay", null);
+            var isRestDay = !recovery && schedule.RestDays.Contains(local.DayOfWeek);
             var available = false;
             var reserve = false;
             for (var offset = -1; offset <= 1; offset++)
@@ -137,7 +136,8 @@ internal static class AvailabilityPlannerService
                 reserve |= local.DateTime >= start.AddMinutes(-schedule.ReserveBeforeMinutes)
                     && local.DateTime < finish.AddMinutes(schedule.ReserveAfterMinutes);
             }
-            if (!available && !reserve) return (AvailabilityState.Unavailable, "Planner.OutsideHours", null);
+            if (!available && !reserve)
+                return (AvailabilityState.Unavailable, isRestDay ? "Planner.RestDay" : "Planner.OutsideHours", null);
             if (!countries.TryGetValue(code, out var coverage) || date < coverage.CoverageStart || date > coverage.CoverageEnd)
                 return (AvailabilityState.Unknown, "Planner.CalendarUnknown", null);
             return available ? (AvailabilityState.Available, "Planner.WorkingHours", null)

@@ -115,7 +115,10 @@ public sealed partial class HoldMyTimezoneApplication : IHoldMyTimezoneApplicati
             next = next with
             {
                 WorldClockCityIds = new[] { next.HomeCityId }.Concat(selected.Where(id => id != next.HomeCityId)).ToArray(),
-                AstronomyAgendaCityId = next.HomeCityId,
+                AstronomyAgendaCityId = string.IsNullOrEmpty(next.AstronomyAgendaCityId) ||
+                    next.AstronomyAgendaCityId == _settingsSnapshot.Value.HomeCityId
+                        ? next.HomeCityId
+                        : next.AstronomyAgendaCityId,
                 WelcomeCompleted = true
             };
         }

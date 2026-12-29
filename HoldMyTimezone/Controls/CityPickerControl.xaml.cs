@@ -53,12 +53,19 @@ public sealed partial class CityPickerControl : UserControl
     /// <summary>Displays the supplied catalog and an optional suggestion that the user can replace.</summary>
     public void ApplyCities(IReadOnlyList<WorldClockCitySummary> cities, LocalizationService strings, string? selectedCityId = null)
     {
-        var cityOptions = cities.Select(city => new CityOption(city.Id, $"{city.Name} · {city.CountryCode}"));
+        var cityOptions = cities.Select(city =>
+        {
+            var countryKey = "Calendar.Country." + city.CountryCode;
+            var country = strings.TryTranslate(countryKey, out var localized) ? localized : city.CountryCode;
+            return new CityOption(city.Id, $"{city.Name} · {country} · {city.TimeZoneId}",
+                $"{city.Name} {country} {city.CountryCode} {city.TimeZoneId} {city.Id}");
+        });
         var displayNameComparer = StringComparer.Create(strings.Culture, ignoreCase: true);
         _searchComparer = strings.Culture.CompareInfo;
 
         _options = cityOptions
             .OrderBy(city => city.DisplayName, displayNameComparer)
+            .ThenBy(city => city.Id, StringComparer.Ordinal)
             .ToList();
         var searchLabel = strings.Translate("WorldClock.SearchCity");
         if (_inline)
@@ -112,7 +119,7 @@ public sealed partial class CityPickerControl : UserControl
     {
         var query = CitySearchBox.Text.Trim();
         var results = _options.Where(city => query.Length == 0 || _searchComparer.IndexOf(
-            city.DisplayName, query, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0).ToArray();
+            city.SearchText, query, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0).ToArray();
         CityList.ItemsSource = results;
         CityList.SelectedItem = results.FirstOrDefault(city => city.Id == selectedCityId);
     }
@@ -121,7 +128,7 @@ public sealed partial class CityPickerControl : UserControl
     private void CityComboBox_SelectionChanged(object sender, SelectionChangedEventArgs args) => SelectionChanged?.Invoke(this, args);
 
     /// <summary>Carries a selectable city's display text and catalog identity.</summary>
-    private sealed record CityOption(string Id, string DisplayName);
+    private sealed record CityOption(string Id, string DisplayName, string SearchText);
 
     #endregion
 }

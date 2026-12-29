@@ -29,7 +29,7 @@ public static class WindowAppearanceSettings
 
     /// <summary>Builds a presentation patch affecting only the requested widget.</summary>
     /// <exception cref="ArgumentOutOfRangeException">The key does not identify a supported widget.</exception>
-    public static SettingsPatch CreatePatch(string windowKey, WindowAppearance appearance)
+    public static SettingsPatch CreatePatch(string windowKey, WindowAppearance appearance, WindowAppearance? previous = null)
     {
         ArgumentNullException.ThrowIfNull(appearance);
         var prefix = windowKey switch
@@ -43,11 +43,19 @@ public static class WindowAppearanceSettings
             WindowStateKeys.AvailabilityPlanner => "window.availability_planner",
             _ => throw new ArgumentOutOfRangeException(nameof(windowKey), windowKey, "Unsupported widget window.")
         };
-        return new SettingsPatch(new Dictionary<string, string?>
+        var values = new Dictionary<string, string?>();
+        if (previous is null || previous.OpacityPercent != appearance.OpacityPercent)
         {
-            [$"{prefix}.opacity_percent"] = appearance.OpacityPercent.ToString(CultureInfo.InvariantCulture),
-            [$"{prefix}.show_in_taskbar"] = appearance.ShowInTaskbar ? "true" : "false",
-            [$"{prefix}.always_on_top"] = appearance.AlwaysOnTop ? "true" : "false"
-        });
+            values[$"{prefix}.opacity_percent"] = appearance.OpacityPercent.ToString(CultureInfo.InvariantCulture);
+        }
+        if (previous is null || previous.ShowInTaskbar != appearance.ShowInTaskbar)
+        {
+            values[$"{prefix}.show_in_taskbar"] = appearance.ShowInTaskbar ? "true" : "false";
+        }
+        if (previous is null || previous.AlwaysOnTop != appearance.AlwaysOnTop)
+        {
+            values[$"{prefix}.always_on_top"] = appearance.AlwaysOnTop ? "true" : "false";
+        }
+        return new SettingsPatch(values);
     }
 }

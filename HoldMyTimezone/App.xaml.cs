@@ -591,7 +591,7 @@ public partial class App : Microsoft.UI.Xaml.Application
             windowKey,
             () => _window?.ShowLauncher(),
             () => WindowAppearanceSettings.Get(_committedSettings, windowKey),
-            appearance => SetWindowAppearanceAsync(window, windowKey, appearance),
+            (previous, appearance) => SetWindowAppearanceAsync(window, windowKey, previous, appearance),
             () => _window?.ShowApplicationSettings(),
             async () => await WindowPlacementService.RequestCloseAsync(window));
         window.Content.ContextFlyout = menu;
@@ -607,12 +607,12 @@ public partial class App : Microsoft.UI.Xaml.Application
 
 
     /// <summary>Persists the owning widget's presentation and publishes the committed result.</summary>
-    private async Task<bool> SetWindowAppearanceAsync(Window owner, string windowKey, WindowAppearance appearance)
+    private async Task<bool> SetWindowAppearanceAsync(Window owner, string windowKey, WindowAppearance previous, WindowAppearance appearance)
     {
         try
         {
             var result = await StartOrConnectRuntime().PatchSettingsAsync(
-                WindowAppearanceSettings.CreatePatch(windowKey, appearance), CancellationToken.None);
+                WindowAppearanceSettings.CreatePatch(windowKey, appearance, previous), CancellationToken.None);
             if (!result.Succeeded || result.Value is null)
             {
                 _logger.LogWarning("Widget appearance could not be saved. WindowKey={WindowKey} Code={Code}", windowKey, result.Code);

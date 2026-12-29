@@ -61,9 +61,9 @@ internal sealed class WorldClockApplicationService : IDisposable
             _worldClocks.GetCatalog());
 
     /// <summary>Builds current local clocks with optional provider weather.</summary>
-    internal async Task<OperationResult<WorldClockSnapshot>> GetCurrentAsync(CancellationToken cancellationToken)
+    internal async Task<OperationResult<WorldClockSnapshot>> GetCurrentAsync(CancellationToken cancellationToken, AppSettings? capturedSettings = null)
     {
-        var settings = _settingsSnapshot.Value;
+        var settings = capturedSettings ?? _settingsSnapshot.Value;
         // Optional provider failures are represented by WorldClockService in the returned weather status;
         // local clock projection remains available, while cancellation and unexpected failures propagate.
         var snapshot = await _worldClocks.BuildCurrentSnapshotAsync(
@@ -77,13 +77,13 @@ internal sealed class WorldClockApplicationService : IDisposable
     }
 
     /// <summary>Projects a reference local time and translates conversion failures into validation issues.</summary>
-    internal OperationResult<WorldClockSnapshot> Convert(WorldClockConversionRequest request)
+    internal OperationResult<WorldClockSnapshot> Convert(WorldClockConversionRequest request, AppSettings? capturedSettings = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         try
         {
             var snapshot = _worldClocks.BuildSnapshotForLocalTime(
-                _settingsSnapshot.Value.WorldClockCityIds,
+                (capturedSettings ?? _settingsSnapshot.Value).WorldClockCityIds,
                 request);
             return OperationResult<WorldClockSnapshot>.Success(
                 "world_clocks.converted",
@@ -103,10 +103,10 @@ internal sealed class WorldClockApplicationService : IDisposable
     }
 
     /// <summary>Builds an offline reference snapshot and resolves the launcher home city at the same instant.</summary>
-    internal async Task<OperationResult<WorldClockSnapshot>> GetCelestialReferenceAsync(CancellationToken cancellationToken)
+    internal async Task<OperationResult<WorldClockSnapshot>> GetCelestialReferenceAsync(CancellationToken cancellationToken, AppSettings? capturedSettings = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var settings = _settingsSnapshot.Value;
+        var settings = capturedSettings ?? _settingsSnapshot.Value;
         // Catalog I/O and first-use day crossings must not block an in-process WinUI caller.
         var snapshot = await Task.Run(() =>
         {

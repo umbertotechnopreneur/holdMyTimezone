@@ -14,6 +14,35 @@ namespace HoldMyTimezone.Core.Tests;
 /// <summary>Protects offline first-run setup and atomic persistence of the confirmed home city.</summary>
 public sealed class WelcomeSettingsTests
 {
+    /// <summary>A separate astronomy observer survives a subsequent change of home city.</summary>
+    [Fact]
+    public async Task HomeCityChangePreservesAnIndependentObserver()
+    {
+        var directory = Path.Combine(AppContext.BaseDirectory, "welcome-data", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new LocalStore(directory);
+            var clocks = new WorldClockService(CatalogPath());
+            var cities = clocks.GetCatalog().Cities.Take(3).Select(city => city.Id).ToArray();
+            store.SaveSettings(store.LoadSettings() with
+            {
+                WorldClockCityIds = cities,
+                HomeCityId = cities[0],
+                AstronomyAgendaCityId = cities[1],
+                WelcomeCompleted = true
+            });
+            await using var application = new HoldMyTimezoneApplication(store, worldClockService: clocks);
+            var result = await application.PatchSettingsAsync(Home(cities[2]), CancellationToken.None);
+            Assert.True(result.Succeeded);
+            Assert.Equal(cities[1], result.Value!.AstronomyAgendaCityId);
+            Assert.Equal(cities[2], result.Value.HomeCityId);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
     #region Implementation
 
     /// <summary>A fresh install assumes no location and persists the completion flag only after a valid choice.</summary>

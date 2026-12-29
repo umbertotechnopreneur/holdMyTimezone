@@ -150,7 +150,7 @@ public sealed partial class WorldClockOptionsControl : UserControl
     {
         if (!_updatingControls && _application is not null && !_busy)
         {
-            await SaveWindowPresentationAsync(_worldClockOpacityPercent, _worldClockShowInTaskbar, AlwaysOnTopSwitch.IsOn);
+            await SaveWindowPresentationAsync("window.world_clocks.always_on_top", AlwaysOnTopSwitch.IsOn ? "true" : "false");
         }
     }
 
@@ -178,7 +178,7 @@ public sealed partial class WorldClockOptionsControl : UserControl
     {
         if (_application is not null && !_busy && _pendingWorldClockOpacityPercent != _worldClockOpacityPercent)
         {
-            await SaveWindowPresentationAsync(_pendingWorldClockOpacityPercent, _worldClockShowInTaskbar, _worldClockAlwaysOnTop);
+            await SaveWindowPresentationAsync("window.world_clocks.opacity_percent", _pendingWorldClockOpacityPercent.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
     }
 
@@ -187,14 +187,13 @@ public sealed partial class WorldClockOptionsControl : UserControl
     {
         if (!_updatingControls && _application is not null && !_busy)
         {
-            await SaveWindowPresentationAsync(_worldClockOpacityPercent, WorldClockShowInTaskbarSwitch.IsOn, _worldClockAlwaysOnTop);
+            await SaveWindowPresentationAsync("window.world_clocks.show_in_taskbar", WorldClockShowInTaskbarSwitch.IsOn ? "true" : "false");
         }
     }
 
     /// <summary>Persists window presentation preferences and restores committed controls on failure.</summary>
-    private Task SaveWindowPresentationAsync(int opacityPercent, bool showInTaskbar, bool alwaysOnTop) =>
-        SaveWindowPresentationAsync(WindowAppearanceSettings.CreatePatch(
-            WindowStateKeys.WorldClocks, new WindowAppearance(opacityPercent, showInTaskbar, alwaysOnTop)));
+    private Task SaveWindowPresentationAsync(string key, string value) =>
+        SaveWindowPresentationAsync(new SettingsPatch(new Dictionary<string, string?> { [key] = value }));
 
     /// <summary>Persists whether the selected cities share display columns at matching offsets.</summary>
     private async void AutoGroupCitiesSwitch_Toggled(object sender, RoutedEventArgs e)
