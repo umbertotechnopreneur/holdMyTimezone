@@ -16,13 +16,15 @@ namespace VibeWare.MemoryProtection;
 internal sealed class ProcessMemoryWatchdog : IDisposable
 {
     private const int PollMilliseconds = 2000;
-    private const int GraceMilliseconds = 5000;
+    private const int GraceMilliseconds = 15000;
+    private const int ReliefSamples = 4;
     private const long MaxLogBytes = 512 * 1024;
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private readonly string _app;
     private readonly string _logDirectory;
     private readonly long _limitBytes;
     private readonly Action? _requestStop;
+    private readonly Action? _requestRelief;
     private readonly bool _showWindowsNotice;
     private readonly bool _stopDescendants;
     private readonly ConcurrentDictionary<int, WorkerBudget> _workers = new();
@@ -32,13 +34,14 @@ internal sealed class ProcessMemoryWatchdog : IDisposable
     /// <summary>Starts a monitor with a local log and an optional graceful shutdown callback.</summary>
     /// <remarks>The callback runs on the watchdog thread and should queue work before returning.</remarks>
     internal ProcessMemoryWatchdog(string app, string logDirectory, long limitBytes, Action? requestStop = null,
-        bool showWindowsNotice = false, bool stopDescendants = false)
+        bool showWindowsNotice = false, bool stopDescendants = false, Action? requestRelief = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limitBytes);
         _app = app;
         _logDirectory = logDirectory;
         _limitBytes = limitBytes;
         _requestStop = requestStop;
+        _requestRelief = requestRelief;
         _showWindowsNotice = showWindowsNotice;
         _stopDescendants = stopDescendants;
         var thread = new Thread(Watch) { IsBackground = true, Name = app + " RAM watchdog" };
@@ -64,7 +67,7 @@ internal sealed class ProcessMemoryWatchdog : IDisposable
     /// <summary>Samples twice above the threshold before intervening.</summary>
     private void Watch()
     {
-        bool previouslyOver = false;
+        var consecutiveOver = 0;
         while (Volatile.Read(ref _disposed) == 0)
         {
             Thread.Sleep(PollMilliseconds);
@@ -73,24 +76,29 @@ internal sealed class ProcessMemoryWatchdog : IDisposable
             try { processes = ReadProcessTree(); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
             {
-                previouslyOver = false;
+                consecutiveOver = 0;
                 continue;
             }
             if (processes is null)
             {
-                previouslyOver = false;
+                consecutiveOver = 0;
                 continue;
             }
             if (!_workers.IsEmpty) processes = CheckWorkers(processes);
             long total = 0;
             foreach (var process in processes) total += process.Bytes ?? 0;
-            bool over = total > _limitBytes;
-            if (previouslyOver && over)
+            consecutiveOver = total > _limitBytes ? consecutiveOver + 1 : 0;
+            if (consecutiveOver == 2 && _requestRelief is not null)
+            {
+                WriteLog(total, processes, _limitBytes, "guard.memory-relief");
+                try { _requestRelief(); }
+                catch (Exception error) when (error is InvalidOperationException or OperationCanceledException) { }
+            }
+            if (consecutiveOver >= (_requestRelief is null ? 2 : 2 + ReliefSamples))
             {
                 Stop(total, processes);
                 return;
             }
-            previouslyOver = over;
         }
     }
 

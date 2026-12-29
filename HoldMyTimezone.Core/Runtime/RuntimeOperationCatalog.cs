@@ -81,7 +81,9 @@ internal enum RuntimeOperation
     [RuntimeOperationWireName("product.get")]
     ProductGet,
     [RuntimeOperationWireName("product.link.open")]
-    ProductLinkOpen
+    ProductLinkOpen,
+    [RuntimeOperationWireName("diagnostics.archive.open_folder")]
+    DiagnosticsArchiveOpenFolder
 }
 
 /// <summary>Pairs a typed runtime operation with its stable wire name.</summary>

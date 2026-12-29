@@ -5,6 +5,7 @@
  * Copyright (c) 2026 Umberto Giacobbi | License: MIT (see LICENSE)
  * VBWR E */
 using System.Runtime.InteropServices;
+using HoldMyTimezone.Services;
 using Tools.Widgets;
 using Windows.ApplicationModel.DataTransfer;
 
@@ -53,7 +54,9 @@ internal static class AboutSupport
 
     /// <summary>Prepares a filtered snapshot for inspection without saving a file.</summary>
     internal static Task<VibeWareDiagnostics.SupportPreview> PreviewAsync(CancellationToken token) =>
-        Task.Run(() => VibeWareDiagnostics.PrepareSupportArchive(LoggingBootstrapper.SupportAppId), token);
+        Task.Run(() => VibeWareDiagnostics.PrepareSupportArchive(LoggingBootstrapper.SupportAppId,
+            VibeWareDiagnostics.GetLogDirectory(LoggingBootstrapper.SupportAppId),
+            ApplicationLogService.SupportArchiveDirectory, DateTimeOffset.UtcNow), token);
 
     /// <summary>Saves only the snapshot that the user reviewed.</summary>
     internal static Task<string> SaveAsync(VibeWareDiagnostics.SupportPreview preview, CancellationToken token) =>

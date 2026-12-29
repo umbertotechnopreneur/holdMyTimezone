@@ -88,6 +88,10 @@ public sealed partial class MainWindow : Window
         RootGrid.Loaded += Root_Loaded;
         _homeCityTimer.Tick += HomeCityTimer_Tick;
         Closed += Window_Closed;
+        Activated += (_, args) =>
+        {
+            if (args.WindowActivationState != WindowActivationState.Deactivated) RefreshWindowInventory();
+        };
         _trayIcon.ExitRequested += Tray_ExitRequested;
         _trayIcon.CommandRequested += Tray_CommandRequested;
         _trayIcon.ViewRequested += Tray_ViewRequested;
@@ -255,7 +259,7 @@ public sealed partial class MainWindow : Window
             _settings = settings;
             _strings = new LocalizationService(settings.UiLanguage);
             RootGrid.RequestedTheme = settings.Theme switch { "light" => ElementTheme.Light, "dark" => ElementTheme.Dark, _ => ElementTheme.Default };
-            RootGrid.Opacity = settings.MainWindowOpacityPercent / 100d;
+            GlassBackdrop.ApplySurfaceOpacity(this, settings.MainWindowOpacityPercent);
             UiLocalization.Apply(RootGrid, _strings);
             SetLauncherHint(ClocksButton, "Launcher.ClocksDescription");
             SetLauncherHint(PlannerButton, "Launcher.PlannerDescription");
@@ -301,6 +305,17 @@ public sealed partial class MainWindow : Window
             Content = new TextBlock { Text = hint, TextWrapping = TextWrapping.Wrap, MaxWidth = 280 }
         });
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(button, hint);
+    }
+
+    private string GetWindowLabel(WindowViewDefinition view)
+    {
+        var label = T(view.LabelKey);
+        return WindowPlacementService.GetWindowState(view.WindowKey) switch
+        {
+            OverlappedPresenterState.Minimized => $"{label} · {T("Window.Status.Minimized")}",
+            not null => $"{label} · {T("Window.Status.Open")}",
+            _ => label
+        };
     }
 
     /// <summary>Refreshes the reference-city presentation on the launcher timer.</summary>
@@ -609,7 +624,7 @@ public sealed partial class MainWindow : Window
 
     /// <summary>Builds localized notification-area commands from the current launcher state.</summary>
     private TrayIconMenuState CreateTrayMenuState() => new(T("Tray.ShowAllWindows"),
-        WindowViewCatalog.All.ToDictionary(view => view.LabelKey, view => T(view.LabelKey), StringComparer.Ordinal),
+        WindowViewCatalog.All.ToDictionary(view => view.LabelKey, GetWindowLabel, StringComparer.Ordinal),
         T("Window.AppSettings"), T("MenuTitleAbout"), !_allowClose);
 
     /// <summary>Reveals application settings from any navigation surface.</summary>
@@ -714,8 +729,25 @@ public sealed partial class MainWindow : Window
     /// <summary>Restores and activates the launcher at its current position.</summary>
     internal void ShowLauncher()
     {
+        RefreshWindowInventory();
         _trayIcon.ShowMainWindow();
         Activate();
+    }
+
+    /// <summary>Updates visible and accessible launcher captions using current window handles.</summary>
+    private void RefreshWindowInventory()
+    {
+        foreach (var view in WindowViewCatalog.All)
+        {
+            var button = GetDestinationButton(view.LabelKey);
+            var label = GetWindowLabel(view);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label);
+            if (button.Content is Panel panel)
+            {
+                var caption = panel.Children.OfType<TextBlock>().FirstOrDefault(child => (string?)child.Tag == view.LabelKey);
+                if (caption is not null) caption.Text = label;
+            }
+        }
     }
 
     private void HideLauncher()

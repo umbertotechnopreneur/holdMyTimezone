@@ -214,6 +214,11 @@ public sealed class RuntimeClient : IHoldMyTimezoneApplication
     public Task<OperationResult<string?>> ExportAvailabilityPdfAsync(long ownerWindowHandle, AvailabilityPdfRequest request, CancellationToken cancellationToken) =>
         // The native picker belongs to the client window, just like local snapping registration.
         HoldMyTimezone.Services.AvailabilityPdfExportService.ExportAsync(ownerWindowHandle, request, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<bool> ShareAvailabilityMeetingAsync(long ownerWindowHandle, AvailabilityMeeting meeting, string language, bool saveCalendar,
+        CancellationToken cancellationToken) =>
+        HoldMyTimezone.Services.AvailabilityMeetingExportService.ShareAsync(ownerWindowHandle, meeting, language, saveCalendar, cancellationToken);
     /// <inheritdoc />
     public Task<OperationResult<AvailabilityPlannerSnapshot>> GetAvailabilityPlannerAsync(AvailabilityPlannerRequest request, CancellationToken cancellationToken) =>
         SendAsync<AvailabilityPlannerSnapshot>(RuntimeOperation.PlannerGetV1, request, cancellationToken,
@@ -317,6 +322,9 @@ public sealed class RuntimeClient : IHoldMyTimezoneApplication
     public Task<OperationResult<bool>> OpenApplicationLogAsync(CancellationToken cancellationToken) => SendAsync<bool>(RuntimeOperation.DiagnosticsLogOpen, null, cancellationToken);
     /// <inheritdoc />
     public Task<OperationResult<bool>> OpenApplicationLogFolderAsync(CancellationToken cancellationToken) => SendAsync<bool>(RuntimeOperation.DiagnosticsLogOpenFolder, null, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<OperationResult<bool>> OpenSupportArchiveFolderAsync(CancellationToken cancellationToken) => SendAsync<bool>(RuntimeOperation.DiagnosticsArchiveOpenFolder, null, cancellationToken);
     /// <inheritdoc />
     public Task<OperationResult<bool>> ShareApplicationLogAsync(long windowHandle, CancellationToken cancellationToken) => SendAsync<bool>(RuntimeOperation.DiagnosticsLogShare, new { windowHandle }, cancellationToken);
     /// <inheritdoc />

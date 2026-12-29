@@ -99,7 +99,8 @@ public sealed class WorldClockSession(IHoldMyTimezoneApplication application)
     }
 
     /// <summary>Applies the reference input, ignoring a response superseded by more recent input.</summary>
-    public Task<OperationResult<WorldClockSnapshot>?> ConvertAsync(CancellationToken cancellationToken)
+    public Task<OperationResult<WorldClockSnapshot>?> ConvertAsync(CancellationToken cancellationToken,
+        Func<IReadOnlyList<DateTimeOffset>, Task<DateTimeOffset?>>? chooseOccurrence = null)
     {
         if (ReferenceClock is not { } reference || ReferenceLocalTime is not { } localTime)
         {
@@ -108,7 +109,7 @@ public sealed class WorldClockSession(IHoldMyTimezoneApplication application)
 
         _converting = true;
         var request = new WorldClockConversionRequest(reference.CityId, DateTime.SpecifyKind(localTime, DateTimeKind.Unspecified));
-        return LoadAsync(request, converting: true, updateSettings: true, cancellationToken);
+        return LoadAsync(request, converting: true, updateSettings: true, cancellationToken, chooseOccurrence: chooseOccurrence);
     }
 
     /// <summary>Returns the catalog entries that can still be added to this selection.</summary>
@@ -165,7 +166,8 @@ public sealed class WorldClockSession(IHoldMyTimezoneApplication application)
             if (_fixedRequest is { } anchor && !selection.CityIds.Contains(anchor.ReferenceCityId))
             {
                 var replacement = ReferenceClock ?? Snapshot?.Clocks.FirstOrDefault(clock => selection.CityIds.Contains(clock.CityId));
-                _fixedRequest = replacement is null ? null : new(replacement.CityId, replacement.LocalTime.DateTime);
+                _fixedRequest = replacement is null ? null : new(replacement.CityId, replacement.LocalTime.DateTime)
+                { ReferenceOffset = replacement.LocalTime.Offset };
             }
 
             return await RefreshCitiesAsync(cancellationToken);
@@ -178,7 +180,8 @@ public sealed class WorldClockSession(IHoldMyTimezoneApplication application)
 
     private async Task<OperationResult<WorldClockSnapshot>?> LoadAsync(
         WorldClockConversionRequest? request, bool converting, bool updateSettings, CancellationToken cancellationToken,
-        bool preserveDraft = false)
+        bool preserveDraft = false,
+        Func<IReadOnlyList<DateTimeOffset>, Task<DateTimeOffset?>>? chooseOccurrence = null)
     {
         var version = ++_projectionVersion;
         OperationResult<WorldClockSnapshot> result;
@@ -201,6 +204,17 @@ public sealed class WorldClockSession(IHoldMyTimezoneApplication application)
             result = request is not null
                 ? await application.ConvertWorldClocksAsync(request, cancellationToken)
                 : await application.GetWorldClocksAsync(cancellationToken);
+            var occurrences = result.Issues.FirstOrDefault(issue => issue.Occurrences is { Count: 2 })?.Occurrences;
+            if (request is not null && occurrences is not null && chooseOccurrence is not null &&
+                version == _projectionVersion && !cancellationToken.IsCancellationRequested)
+            {
+                var occurrence = await chooseOccurrence(occurrences);
+                if (occurrence is { } chosen && version == _projectionVersion && !cancellationToken.IsCancellationRequested)
+                {
+                    request = request with { ReferenceOffset = chosen.Offset };
+                    result = await application.ConvertWorldClocksAsync(request, cancellationToken);
+                }
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

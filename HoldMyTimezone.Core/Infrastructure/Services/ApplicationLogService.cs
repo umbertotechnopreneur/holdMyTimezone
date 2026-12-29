@@ -82,6 +82,18 @@ public sealed partial class ApplicationLogService
         return _logDirectory;
     }
 
+    /// <summary>Gets the application-owned folder containing user-saved diagnostic ZIPs.</summary>
+    public static string SupportArchiveDirectory => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VibeWare", "HoldMyTimezone", "diagnostics");
+
+    /// <summary>Opens the archive folder so its owner can review or remove saved ZIPs.</summary>
+    public void OpenSupportArchiveDirectory()
+    {
+        var folder = Directory.CreateDirectory(SupportArchiveDirectory).FullName;
+        using var process = Process.Start(new ProcessStartInfo { FileName = folder, UseShellExecute = true })
+            ?? throw new InvalidOperationException("Windows did not open the support archive folder.");
+    }
+
     /// <summary>Creates a bounded redacted copy and opens the Windows Share UI for that copy only.</summary>
     public string ShareLatestRedactedLog(IntPtr windowHandle)
     {

@@ -118,7 +118,8 @@ public static class Program
         using var memoryWatchdog = new VibeWare.MemoryProtection.ProcessMemoryWatchdog(
             "HoldMyTimezone", Tools.Widgets.VibeWareDiagnostics.GetLogDirectory("HoldMyTimezone"), 1_500_000_000,
             () => Volatile.Read(ref dispatcher)?.TryEnqueue(() => _application?.RequestMemoryShutdown()),
-            showWindowsNotice: true);
+            showWindowsNotice: true,
+            requestRelief: HoldMyTimezone.Application.HoldMyTimezoneApplicationFactory.RelieveMemoryPressure);
         Microsoft.UI.Xaml.Application.Start(_ =>
         {
             var queue = DispatcherQueue.GetForCurrentThread();

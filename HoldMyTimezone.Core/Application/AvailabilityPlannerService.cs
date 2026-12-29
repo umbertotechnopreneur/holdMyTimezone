@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 using CosineKitty;
 using HoldMyTimezone.Services;
+using NodaTime;
 
 namespace HoldMyTimezone.Application;
 
@@ -52,6 +53,8 @@ internal static class AvailabilityPlannerService
                 schedule, IsNonWorking(clock.LocalTime, schedule, clock.CountryCode));
         }).ToArray();
         var zones = cities.Select(c => TimeZoneInfo.FindSystemTimeZoneById(c.Clock.TimeZoneId)).ToArray();
+        var edges = cities.Select((city, index) => GetEvaluationEdges(city.Schedule, zones[index], first, last)).ToArray();
+        var nextEdge = new int[cities.Length];
         var locations = projection.Map.Cities.ToDictionary(city => city.CityId, StringComparer.Ordinal);
         var rows = new List<AvailabilityRow>();
         for (var instant = first; instant < last; instant = instant.AddMinutes(step))
@@ -64,9 +67,12 @@ internal static class AvailabilityPlannerService
                 var city = cities[index];
                 var local = TimeZoneRules.ConvertTime(instant, zones[index]);
                 var result = Evaluate(local, city.Schedule, city.Clock.CountryCode);
-                // A displayed slot is available only if its whole duration is available; rules use minute precision.
-                for (var sample = instant.AddMinutes(1); sample < end; sample = sample.AddMinutes(1))
+                // Evaluate the original minute grid only when a rule may change; this preserves the first reason on ties.
+                var changes = edges[index];
+                while (nextEdge[index] < changes.Length && changes[nextEdge[index]] < end)
                 {
+                    var sample = changes[nextEdge[index]++];
+                    if (sample <= instant || result.State == AvailabilityState.Unavailable) continue;
                     var candidate = Evaluate(TimeZoneRules.ConvertTime(sample, zones[index]), city.Schedule, city.Clock.CountryCode);
                     if (Rank(candidate.State) > Rank(result.State)) result = candidate;
                 }
@@ -142,6 +148,49 @@ internal static class AvailabilityPlannerService
                 return (AvailabilityState.Unknown, "Planner.CalendarUnknown", null);
             return available ? (AvailabilityState.Available, "Planner.WorkingHours", null)
                 : (AvailabilityState.Reserve, "Planner.Reserve", null);
+        }
+    }
+
+    /// <summary>Projects every possible rule change onto the existing UTC minute grid, including both sides of DST overlaps.</summary>
+    private static DateTimeOffset[] GetEvaluationEdges(AvailabilitySchedule schedule, TimeZoneInfo zone,
+        DateTimeOffset first, DateTimeOffset last)
+    {
+        var tz = TimeZoneRules.GetZone(zone);
+        var changes = new SortedSet<DateTimeOffset>();
+        var startDate = DateOnly.FromDateTime(first.UtcDateTime).AddDays(-2);
+        var endDate = DateOnly.FromDateTime(last.UtcDateTime).AddDays(2);
+        var overnight = schedule.End < schedule.Start ? 1 : 0;
+        for (var date = startDate; date <= endDate; date = date.AddDays(1))
+        {
+            var start = date.ToDateTime(schedule.Start);
+            var end = date.AddDays(overnight).ToDateTime(schedule.End);
+            AddLocal(date.ToDateTime(TimeOnly.MinValue));
+            AddLocal(start.AddMinutes(-schedule.ReserveBeforeMinutes));
+            AddLocal(start);
+            AddLocal(end);
+            AddLocal(end.AddMinutes(schedule.ReserveAfterMinutes));
+        }
+
+        foreach (var interval in tz.GetZoneIntervals(Instant.FromDateTimeOffset(first), Instant.FromDateTimeOffset(last)))
+        {
+            if (interval.HasStart) AddInstant(interval.Start.ToDateTimeOffset());
+        }
+        return changes.ToArray();
+
+        void AddLocal(DateTime wallTime)
+        {
+            var mapping = tz.MapLocal(LocalDateTime.FromDateTime(wallTime));
+            if (mapping.Count == 0) return; // The UTC transition accounts for rules skipped by a wall-clock gap.
+            AddInstant(mapping.First().ToInstant().ToDateTimeOffset());
+            if (mapping.Count == 2) AddInstant(mapping.Last().ToInstant().ToDateTimeOffset());
+        }
+
+        void AddInstant(DateTimeOffset boundary)
+        {
+            if (boundary <= first || boundary >= last) return;
+            var minutes = (boundary - first).Ticks;
+            var sample = first.AddTicks(((minutes + TimeSpan.TicksPerMinute - 1) / TimeSpan.TicksPerMinute) * TimeSpan.TicksPerMinute);
+            if (sample < last) changes.Add(sample);
         }
     }
 

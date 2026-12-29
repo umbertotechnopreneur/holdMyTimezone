@@ -2,7 +2,11 @@
 namespace HoldMyTimezone.Application;
 
 /// <summary>Describes a validation error without coupling callers to a presentation technology.</summary>
-public sealed record ValidationIssue(string Field, string Code, string MessageKey, long? ActualLength = null, long? Limit = null);
+public sealed record ValidationIssue(string Field, string Code, string MessageKey, long? ActualLength = null, long? Limit = null)
+{
+    /// <summary>Gets the valid occurrences of an ambiguous civil time.</summary>
+    public IReadOnlyList<DateTimeOffset>? Occurrences { get; init; }
+}
 
 /// <summary>Provides the stable result contract returned by every mutating application operation.</summary>
 public sealed record OperationResult<T>(
@@ -275,7 +279,11 @@ public sealed record WorldClockMapProjection(
     IReadOnlyList<WorldClockMapCity> Cities);
 
 /// <summary>Requests a conversion from one city's local civil time to a shared UTC instant.</summary>
-public sealed record WorldClockConversionRequest(string ReferenceCityId, DateTime ReferenceLocalTime);
+public sealed record WorldClockConversionRequest(string ReferenceCityId, DateTime ReferenceLocalTime)
+{
+    /// <summary>Gets the offset selected for a repeated civil time.</summary>
+    public TimeSpan? ReferenceOffset { get; init; }
+}
 
 /// <summary>Contains the complete world-clock projection for one shared instant.</summary>
 public sealed record WorldClockSnapshot(
@@ -298,6 +306,10 @@ public interface IHoldMyTimezoneApplication : IAsyncDisposable
 {
     /// <summary>Exports a frozen planner interval to a user-selected PDF in the window's owning process.</summary>
     Task<OperationResult<string?>> ExportAvailabilityPdfAsync(long ownerWindowHandle, AvailabilityPdfRequest request, CancellationToken cancellationToken);
+
+    /// <summary>Copies a proposed interval or saves it as a local calendar file.</summary>
+    Task<bool> ShareAvailabilityMeetingAsync(long ownerWindowHandle, AvailabilityMeeting meeting, string language, bool saveCalendar,
+        CancellationToken cancellationToken);
     /// <summary>Returns five days of availability with independent current weather.</summary>
     Task<OperationResult<AvailabilityPlannerSnapshot>> GetAvailabilityPlannerAsync(AvailabilityPlannerRequest request, CancellationToken cancellationToken);
 
@@ -358,6 +370,9 @@ public interface IHoldMyTimezoneApplication : IAsyncDisposable
 
     /// <summary>Opens the application's local diagnostic log directory.</summary>
     Task<OperationResult<bool>> OpenApplicationLogFolderAsync(CancellationToken cancellationToken);
+
+    /// <summary>Opens the folder containing previously saved support archives.</summary>
+    Task<OperationResult<bool>> OpenSupportArchiveFolderAsync(CancellationToken cancellationToken);
 
     /// <summary>Prepares a bounded redacted log and opens Windows sharing for its owner window.</summary>
     Task<OperationResult<bool>> ShareApplicationLogAsync(long windowHandle, CancellationToken cancellationToken);

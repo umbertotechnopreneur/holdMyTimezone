@@ -66,6 +66,23 @@ internal sealed class MicaDialogService
         return await RunContentDialogSessionAsync(owner, request, ContentDialogButton.Close) == ContentDialogResult.Primary;
     }
 
+    /// <summary>Lets the user select a specific occurrence of a repeated civil time.</summary>
+    internal async Task<DateTimeOffset?> ChooseTimeOccurrenceAsync(Window owner, LocalizationService strings, IReadOnlyList<DateTimeOffset> occurrences)
+    {
+        if (occurrences.Count != 2) return null;
+
+        string Label(DateTimeOffset value) => $"{value.ToString("zzz", strings.Culture)} · {value.UtcDateTime.ToString("g", strings.Culture)} UTC";
+
+        var request = new DialogRequest(strings.Translate("WorldClock.ErrorTitle"), strings.Translate("WorldClocksLocalTimeAmbiguous"),
+            Label(occurrences[0]), strings.Translate("Dialog.Cancel"), Label(occurrences[1]));
+        return (await RunContentDialogSessionAsync(owner, request, ContentDialogButton.Close)) switch
+        {
+            ContentDialogResult.Primary => occurrences[0],
+            ContentDialogResult.Secondary => occurrences[1],
+            _ => null
+        };
+    }
+
     /// <summary>Shows a queued confirmation with caller-provided WinUI content.</summary>
     /// <param name="owner">The window that owns the dialog.</param>
     /// <param name="request">The localized title and button labels.</param>
@@ -76,6 +93,13 @@ internal sealed class MicaDialogService
         ValidateDialogRequest(request, requiresCloseButton: true);
         ArgumentNullException.ThrowIfNull(content);
         return await RunContentDialogSessionAsync(owner, request, ContentDialogButton.Close, content: content) == ContentDialogResult.Primary;
+    }
+
+    /// <summary>Shows a queued dialog with two explicit actions and a cancel button.</summary>
+    internal Task<ContentDialogResult> ChooseAsync(Window owner, DialogRequest request, object content)
+    {
+        ValidateDialogRequest(request, requiresCloseButton: true);
+        return RunContentDialogSessionAsync(owner, request, ContentDialogButton.Close, content: content);
     }
 
     /// <summary>Shows the searchable world-clock catalog and reports whether it added at least one city.</summary>

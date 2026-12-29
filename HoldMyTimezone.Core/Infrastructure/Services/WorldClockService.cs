@@ -314,7 +314,7 @@ public sealed class WorldClockService : IDisposable
                     providerConfiguration.IsConfigured)), cancellationToken).ConfigureAwait(false);
         }
 
-        if (!weatherEnabled)
+        if (!weatherEnabled || LocalAstronomy.OptionalWorkPaused)
         {
             return await AttachCurrentSpaceWeatherAsync(BuildSnapshotCore(
                 selection,
@@ -323,8 +323,8 @@ public sealed class WorldClockService : IDisposable
                 new Dictionary<string, WorldClockWeather>(StringComparer.Ordinal),
                 new WorldClockWeatherStatus(
                     "openweather",
-                    "disabled",
-                    "user-disabled",
+                    weatherEnabled ? "unavailable" : "disabled",
+                    weatherEnabled ? "memory-pressure" : "user-disabled",
                     selection.Count,
                     0,
                     providerConfiguration.IsConfigured)), cancellationToken).ConfigureAwait(false);
@@ -473,8 +473,8 @@ public sealed class WorldClockService : IDisposable
 
         var timeZone = TimeZoneInfo.FindSystemTimeZoneById(referenceCity.TimeZoneId);
         var localTime = DateTime.SpecifyKind(request.ReferenceLocalTime, DateTimeKind.Unspecified);
-        var mappingCount = TimeZoneRules.CountLocalMappings(localTime, timeZone);
-        if (mappingCount == 0)
+        var occurrences = TimeZoneRules.GetOccurrences(localTime, timeZone);
+        if (occurrences.Count == 0)
         {
             throw new WorldClockConversionException(
                 "world_clocks.local_time.invalid",
@@ -482,16 +482,24 @@ public sealed class WorldClockService : IDisposable
                 "invalid");
         }
 
-        if (mappingCount > 1)
+        if (occurrences.Count == 1)
         {
-            throw new WorldClockConversionException(
-                "world_clocks.local_time.ambiguous",
-                "WorldClocksLocalTimeAmbiguous",
-                "ambiguous");
+            return BuildSnapshot(selection, occurrences[0].ToUniversalTime());
         }
 
-        var utcInstant = TimeZoneRules.LocalToUtc(localTime, timeZone);
-        return BuildSnapshot(selection, utcInstant);
+        foreach (var occurrence in occurrences)
+        {
+            if (occurrence.Offset == request.ReferenceOffset)
+            {
+                return BuildSnapshot(selection, occurrence.ToUniversalTime());
+            }
+        }
+
+        throw new WorldClockConversionException(
+            "world_clocks.local_time.ambiguous",
+            "WorldClocksLocalTimeAmbiguous",
+            "ambiguous")
+        { Occurrences = occurrences };
     }
 
     /// <summary>Throws when a city identifier is absent from the immutable packaged catalog.</summary>
@@ -618,6 +626,8 @@ internal sealed class WorldClockConversionException(
     internal string MessageKey { get; } = messageKey;
 
     internal string ValidationCode { get; } = validationCode;
+
+    internal IReadOnlyList<DateTimeOffset>? Occurrences { get; init; }
 }
 
 /// <summary>Shares the astronomical engine and bounded exact-instant caches across clocks, Moon, sky, and globe.</summary>
@@ -628,6 +638,21 @@ internal static class LocalAstronomy
     private static readonly object CacheGate = new();
     private static readonly Dictionary<long, GlobalResult> GlobalCache = new();
     private static readonly Dictionary<DayKey, (DateTimeOffset? Rise, DateTimeOffset? Set)> DayCache = new();
+    private static long _resumeOptionalWorkAt;
+
+    internal static bool OptionalWorkPaused => Environment.TickCount64 < Volatile.Read(ref _resumeOptionalWorkAt);
+
+    /// <summary>Releases cached projections and pauses new optional provider work during memory pressure.</summary>
+    internal static void RelieveMemoryPressure()
+    {
+        Volatile.Write(ref _resumeOptionalWorkAt, Environment.TickCount64 + 30_000);
+        lock (CacheGate)
+        {
+            DayCache.Clear();
+            GlobalCache.Clear();
+        }
+        GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
+    }
 
     #endregion
 

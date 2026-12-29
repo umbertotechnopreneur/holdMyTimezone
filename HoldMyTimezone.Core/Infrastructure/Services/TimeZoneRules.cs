@@ -41,6 +41,18 @@ internal static class TimeZoneRules
         GetZone(zone).AtStrictly(LocalDateTime.FromDateTime(DateTime.SpecifyKind(local, DateTimeKind.Unspecified)))
             .ToInstant().ToDateTimeOffset();
 
+    /// <summary>Returns the actual local occurrences in chronological order.</summary>
+    internal static IReadOnlyList<DateTimeOffset> GetOccurrences(DateTime local, TimeZoneInfo zone)
+    {
+        var mapping = GetZone(zone).MapLocal(LocalDateTime.FromDateTime(DateTime.SpecifyKind(local, DateTimeKind.Unspecified)));
+        return mapping.Count switch
+        {
+            0 => [],
+            1 => [mapping.First().ToDateTimeOffset()],
+            _ => [mapping.First().ToDateTimeOffset(), mapping.Last().ToDateTimeOffset()]
+        };
+    }
+
     /// <summary>Uses the earlier overlapping time and shifts calendar anchors forward through a gap.</summary>
     internal static DateTimeOffset ResolveCalendarAnchor(DateTime local, TimeZoneInfo zone) =>
         GetZone(zone).AtLeniently(LocalDateTime.FromDateTime(DateTime.SpecifyKind(local, DateTimeKind.Unspecified)))

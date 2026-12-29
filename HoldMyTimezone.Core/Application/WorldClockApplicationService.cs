@@ -98,7 +98,7 @@ internal sealed class WorldClockApplicationService : IDisposable
             return OperationResult<WorldClockSnapshot>.Failure(
                 exception.Code,
                 exception.MessageKey,
-                new ValidationIssue(field, exception.ValidationCode, exception.MessageKey));
+                new ValidationIssue(field, exception.ValidationCode, exception.MessageKey) { Occurrences = exception.Occurrences });
         }
     }
 

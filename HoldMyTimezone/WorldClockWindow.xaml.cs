@@ -161,7 +161,7 @@ public sealed partial class WorldClockWindow : Window
             _ => ElementTheme.Default
         };
         var appearance = WindowAppearanceSettings.Get(settings, WindowStateKeys.WorldClocks);
-        WindowContent.Opacity = appearance.OpacityPercent / 100d;
+        GlassBackdrop.ApplySurfaceOpacity(this, appearance.OpacityPercent);
         _placement.ApplyTaskbarVisibility(appearance.ShowInTaskbar);
         if (_appWindow.Presenter is OverlappedPresenter presenter)
         {
@@ -410,7 +410,8 @@ public sealed partial class WorldClockWindow : Window
     /// <summary>Applies a fixed reference from the session input.</summary>
     private async Task ConvertReferenceAsync()
     {
-        var conversion = _session.ConvertAsync(_sessionLifetime);
+        var conversion = _session.ConvertAsync(_sessionLifetime,
+            occurrences => _dialogs.ChooseTimeOccurrenceAsync(this, _strings, occurrences));
         UpdateRefreshTimerState();
         var result = await conversion;
         if (!IsClosing && (result is { Succeeded: false } or { Value: null }))

@@ -8,6 +8,10 @@ public sealed partial class HoldMyTimezoneApplication
     public Task<OperationResult<string?>> ExportAvailabilityPdfAsync(long ownerWindowHandle, AvailabilityPdfRequest request, CancellationToken cancellationToken) =>
         AvailabilityPdfExportService.ExportAsync(ownerWindowHandle, request, cancellationToken);
     /// <inheritdoc />
+    public Task<bool> ShareAvailabilityMeetingAsync(long ownerWindowHandle, AvailabilityMeeting meeting, string language, bool saveCalendar,
+        CancellationToken cancellationToken) =>
+        AvailabilityMeetingExportService.ShareAsync(ownerWindowHandle, meeting, language, saveCalendar, cancellationToken);
+    /// <inheritdoc />
     public async Task<OperationResult<AvailabilityPlannerSnapshot>> GetAvailabilityPlannerAsync(
         AvailabilityPlannerRequest request, CancellationToken cancellationToken)
     {
@@ -32,7 +36,8 @@ public sealed partial class HoldMyTimezoneApplication
         var projection = current;
         if (request.ReferenceLocalTime is { } local)
         {
-            var converted = await Task.Run(() => _worldClockOperations.Convert(new(referenceId, local), settings), cancellationToken).ConfigureAwait(false);
+            var conversion = new WorldClockConversionRequest(referenceId, local) { ReferenceOffset = request.ReferenceOffset };
+            var converted = await Task.Run(() => _worldClockOperations.Convert(conversion, settings), cancellationToken).ConfigureAwait(false);
             if (!converted.Succeeded || converted.Value is null)
                 return OperationResult<AvailabilityPlannerSnapshot>.Failure(converted.Code, converted.MessageKey, converted.Issues.ToArray());
             projection = converted.Value;

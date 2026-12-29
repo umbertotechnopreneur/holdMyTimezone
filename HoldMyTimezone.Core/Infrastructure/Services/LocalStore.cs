@@ -43,18 +43,38 @@ public sealed class LocalStore
     /// </summary>
     public AppSettings LoadSettings() => WithSettingsMutex(() =>
     {
-        var settings = new AppSettings();
-        if (File.Exists(_settingsPath))
-        {
-            var document = JsonSerializer.Deserialize<JsonObject>(File.ReadAllText(_settingsPath), _json)
-                ?? throw new InvalidOperationException("The HoldMyTimezone settings file must contain a JSON object.");
-
-            settings = document.Deserialize<AppSettings>(_json)
-                ?? throw new InvalidOperationException("The HoldMyTimezone settings file must contain a JSON object.");
-        }
+        var settings = File.Exists(_settingsPath) ? ReadSettingsFile(_settingsPath) : new AppSettings();
 
         var normalized = SettingsCatalog.NormalizePersisted(settings);
         return EnsureInstallationId(normalized);
+    });
+
+    /// <summary>Restores a valid previous file after explicit confirmation and archives the damaged copy.</summary>
+    internal AppSettings? RecoverSettings(Func<bool> confirm) => WithSettingsMutex<AppSettings?>(() =>
+    {
+        // Another launcher may have recovered the profile before acquiring this mutex.
+        try
+        {
+            return LoadSettings();
+        }
+        catch (Exception error) when (error is JsonException or InvalidDataException)
+        {
+            var previousPath = _settingsPath + ".previous";
+            if (!File.Exists(previousPath)) return null;
+            AppSettings previous;
+            try
+            {
+                previous = SettingsCatalog.NormalizePersisted(ReadSettingsFile(previousPath));
+            }
+            catch (Exception backupError) when (backupError is JsonException or InvalidDataException)
+            {
+                return null;
+            }
+            if (!IsValidInstallationId(previous.InstallationId) || !confirm()) return null;
+
+            WriteSettingsFile(previous, _settingsPath + "." + Guid.NewGuid().ToString("N") + ".damaged");
+            return previous;
+        }
     });
 
     /// <summary>
@@ -68,11 +88,10 @@ public sealed class LocalStore
             return null;
         }
 
-        var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(_settingsPath), _json)
-            ?? throw new InvalidOperationException("The HoldMyTimezone settings file must contain a JSON object.");
+        var settings = ReadSettingsFile(_settingsPath);
         if (!IsValidInstallationId(settings.InstallationId))
         {
-            throw new InvalidOperationException("The HoldMyTimezone settings file has an invalid installation identity.");
+            throw new InvalidDataException("The HoldMyTimezone settings file has an invalid installation identity.");
         }
 
         return settings.InstallationId;
@@ -95,7 +114,7 @@ public sealed class LocalStore
     #region Implementation
 
     /// <summary>Writes a fully normalized settings snapshot using an atomic same-directory replacement.</summary>
-    private void WriteSettingsFile(AppSettings payload)
+    private void WriteSettingsFile(AppSettings payload, string? previousPath = null)
     {
         var temporaryPath = _settingsPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         lock (_fileLock)
@@ -113,7 +132,7 @@ public sealed class LocalStore
 
                 if (File.Exists(_settingsPath))
                 {
-                    File.Replace(temporaryPath, _settingsPath, null, ignoreMetadataErrors: true);
+                    File.Replace(temporaryPath, _settingsPath, previousPath ?? _settingsPath + ".previous", ignoreMetadataErrors: true);
                 }
                 else
                 {
@@ -128,6 +147,14 @@ public sealed class LocalStore
                 }
             }
         }
+    }
+
+    private AppSettings ReadSettingsFile(string path)
+    {
+        var document = JsonSerializer.Deserialize<JsonObject>(File.ReadAllText(path), _json)
+            ?? throw new InvalidDataException("The HoldMyTimezone settings file must contain a JSON object.");
+        return document.Deserialize<AppSettings>(_json)
+            ?? throw new InvalidDataException("The HoldMyTimezone settings file must contain a JSON object.");
     }
 
     /// <summary>Reuses or creates the installation identity under the per-settings-file mutex.</summary>

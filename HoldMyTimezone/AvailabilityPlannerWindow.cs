@@ -13,6 +13,7 @@ namespace HoldMyTimezone;
 internal sealed class AvailabilityPlannerWindow : Window
 {
     private readonly IHoldMyTimezoneApplication _application;
+    private readonly MicaDialogService _dialogs;
     private readonly AvailabilityPlannerControl _planner = new();
     private readonly Grid _root = new() { Padding = new Thickness(12) };
     private readonly InfoBar _status = new() { IsClosable = true };
@@ -63,9 +64,10 @@ internal sealed class AvailabilityPlannerWindow : Window
     }
 
     /// <summary>Creates the work surface using the existing placement infrastructure.</summary>
-    internal AvailabilityPlannerWindow(IHoldMyTimezoneApplication application, AppSettings settings)
+    internal AvailabilityPlannerWindow(IHoldMyTimezoneApplication application, AppSettings settings, MicaDialogService dialogs)
     {
         _application = application;
+        _dialogs = dialogs;
         SystemBackdrop = new GlassBackdrop();
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -85,6 +87,7 @@ internal sealed class AvailabilityPlannerWindow : Window
         _planner.ScheduleRequested += EditSchedule;
         _planner.WeatherSetupRequested += ShowWeatherSetup;
         _planner.ExportPdfRequested += ExportPdf;
+        _planner.FindMeetingsRequested += FindMeetings;
         _planner.FirstDayOfWeekRequested += SaveFirstDayOfWeek;
         _planner.ViewPreferencesRequested += SaveViewPreferences;
         _planner.TableDisplayRequested += SaveTableDisplay;
@@ -116,7 +119,7 @@ internal sealed class AvailabilityPlannerWindow : Window
         _planner.SetColumnWidthPreferences(_homeColumnWidth, _columnWidth);
         var appearance = WindowAppearanceSettings.Get(settings, WindowStateKeys.AvailabilityPlanner);
         _placement.ApplyTaskbarVisibility(appearance.ShowInTaskbar);
-        _root.Opacity = appearance.OpacityPercent / 100d;
+        GlassBackdrop.ApplySurfaceOpacity(this, appearance.OpacityPercent);
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
             presenter.IsAlwaysOnTop = appearance.AlwaysOnTop;
@@ -213,6 +216,16 @@ internal sealed class AvailabilityPlannerWindow : Window
             var result = await _application.GetAvailabilityPlannerAsync(
                 request with { IncludeObservations = !loadLocalFirst }, pending.Token);
             if (pending.IsCancellationRequested || _closed || !ReferenceEquals(_request, pending)) return;
+            var occurrences = result.Issues.FirstOrDefault(issue => issue.Occurrences is { Count: 2 })?.Occurrences;
+            if (navigate && occurrences is not null)
+            {
+                var choice = await _dialogs.ChooseTimeOccurrenceAsync(this, _strings, occurrences);
+                if (pending.IsCancellationRequested || _closed || !ReferenceEquals(_request, pending) || choice is null) return;
+                request = request with { ReferenceOffset = choice.Value.Offset };
+                result = await _application.GetAvailabilityPlannerAsync(
+                    request with { IncludeObservations = !loadLocalFirst }, pending.Token);
+                if (pending.IsCancellationRequested || _closed || !ReferenceEquals(_request, pending)) return;
+            }
             if (!result.Succeeded || result.Value is null)
             {
                 _status.Severity = InfoBarSeverity.Warning; _status.Message = _strings.TranslateOperationMessage(result.MessageKey); _status.IsOpen = true;
@@ -500,6 +513,60 @@ internal sealed class AvailabilityPlannerWindow : Window
             Margins = (AvailabilityPdfMargins)margins.SelectedIndex
         };
     }
+    private async void FindMeetings(DateTimeOffset earliest)
+    {
+        if (_editing || _closed || _session.Snapshot is not { } snapshot) return;
+
+        _editing = true;
+        try
+        {
+            var title = _strings.Translate("Planner.FindMeetings");
+            var cancel = _strings.Translate("Dialog.Cancel");
+            var accept = _strings.Translate("Dialog.Ok");
+            var duration = new ComboBox
+            {
+                Header = _strings.Translate("Planner.DurationMinutes"),
+                ItemsSource = new[] { 15, 30, 45, 60, 90, 120 },
+                SelectedIndex = 1
+            };
+            var reserve = new CheckBox { Content = _strings.Translate("Planner.IncludeReserve") };
+            var options = new StackPanel { Spacing = 4 };
+            options.Children.Add(duration);
+            options.Children.Add(reserve);
+            var cityChoices = snapshot.Cities.Select(city => (city.Clock.CityId,
+                Check: new CheckBox { Content = city.Clock.CityName, IsChecked = true })).ToArray();
+            foreach (var city in cityChoices) options.Children.Add(city.Check);
+            var scroll = new ScrollViewer { Content = options, MaxHeight = 440 };
+            var confirm = DialogRequest.Confirmation(title, title, accept, cancel);
+            if (!await _dialogs.ConfirmAsync(this, confirm, scroll) || _closed || duration.SelectedItem is not int minutes) return;
+
+            var selected = cityChoices.Where(city => city.Check.IsChecked == true).Select(city => city.CityId).ToHashSet(StringComparer.Ordinal);
+            var meetings = AvailabilityPlannerSession.FindMeetings(snapshot, selected, earliest, minutes, reserve.IsChecked == true);
+            if (meetings.Count == 0)
+            {
+                await _dialogs.ShowInformativeAsync(this, DialogRequest.Informative(title, _strings.Translate("Planner.NoMeetings"), accept));
+                return;
+            }
+
+            var list = new ListView
+            {
+                MaxHeight = 420,
+                ItemsSource = meetings.Select(meeting => $"{meeting.StartUtc.ToString("g", _strings.Culture)} – {meeting.EndUtc.ToString("g", _strings.Culture)} UTC" +
+                    (meeting.UsesReserve ? $" · {_strings.Translate("Planner.State.Reserve")}" : "")).ToArray(),
+                SelectedIndex = 0
+            };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(list, title);
+            var selectedAction = await _dialogs.ChooseAsync(this, new DialogRequest(title, title,
+                _strings.Translate("Planner.CopyMeeting"), cancel, _strings.Translate("Planner.SaveCalendar")), list);
+            if (_closed || list.SelectedIndex < 0 || selectedAction is not (ContentDialogResult.Primary or ContentDialogResult.Secondary)) return;
+            await _application.ShareAvailabilityMeetingAsync(_placement.OwnerWindowHandle, meetings[list.SelectedIndex],
+                _strings.Language, selectedAction == ContentDialogResult.Secondary, _lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception error) { if (!_closed) Report(error); }
+        finally { _editing = false; }
+    }
+
     private async void ExportPdf(AvailabilityPdfRequest request)
     {
         if (_editing || _closed) return;
@@ -640,6 +707,7 @@ internal sealed class AvailabilityPlannerWindow : Window
         _planner.ReferenceEdited -= ReferenceEdited; _planner.CurrentTimeRequested -= CurrentTimeRequested;
         _planner.ScheduleRequested -= EditSchedule; _planner.WeatherSetupRequested -= ShowWeatherSetup;
         _planner.ExportPdfRequested -= ExportPdf;
+        _planner.FindMeetingsRequested -= FindMeetings;
         _planner.FirstDayOfWeekRequested -= SaveFirstDayOfWeek; _planner.OpenClocksRequested -= OpenClocks;
         _planner.ViewPreferencesRequested -= SaveViewPreferences;
         _planner.TableDisplayRequested -= SaveTableDisplay;

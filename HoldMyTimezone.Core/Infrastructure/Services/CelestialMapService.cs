@@ -27,6 +27,12 @@ public sealed class CelestialMapService
 
     #region Fields
     private const double Radians = Math.PI / 180;
+    private static readonly Lazy<WorldMapTextures> PackagedTextures = new(() =>
+    {
+        var directory = Path.Combine(AppContext.BaseDirectory, "Assets", "WorldClocks", "Maps");
+        return new(File.ReadAllBytes(Path.Combine(directory, "world-map-day.png")),
+            File.ReadAllBytes(Path.Combine(directory, "world-map-night.png")));
+    });
     private readonly Lazy<TexturePair> _textures;
 
     #endregion
@@ -35,10 +41,21 @@ public sealed class CelestialMapService
 
     /// <summary>Uses the packaged Earth textures. Missing or invalid assets fail the request explicitly.</summary>
     public CelestialMapService()
-        : this(
-            Path.Combine(AppContext.BaseDirectory, "Assets", "WorldClocks", "Maps", "world-map-day.png"),
-            Path.Combine(AppContext.BaseDirectory, "Assets", "WorldClocks", "Maps", "world-map-night.png"))
     {
+        _textures = new Lazy<TexturePair>(() =>
+        {
+            var textures = PackagedTextures.Value;
+            using var day = new MemoryStream(textures.DayPng, writable: false);
+            using var night = new MemoryStream(textures.NightPng, writable: false);
+            return new(DecodeTexture(day, "world-map-day.png"), DecodeTexture(night, "world-map-night.png"));
+        });
+    }
+
+    /// <summary>Returns defensive copies of the packaged PNGs shared with the globe renderer.</summary>
+    internal static WorldMapTextures CopyPackagedTextures()
+    {
+        var textures = PackagedTextures.Value;
+        return new((byte[])textures.DayPng.Clone(), (byte[])textures.NightPng.Clone());
     }
 
     /// <summary>Uses explicit Earth texture paths; reads and decodes each asset once on first rendering.</summary>
@@ -212,8 +229,14 @@ public sealed class CelestialMapService
     {
         // Core owns packaged-asset I/O; missing files and decode failures are not hidden by a substitute image.
         using var stream = File.OpenRead(path);
+        return DecodeTexture(stream, Path.GetFileName(path));
+    }
+
+    /// <summary>Decodes one Earth texture from an open stream owned by the caller.</summary>
+    private static Texture DecodeTexture(Stream stream, string assetName)
+    {
         using var bitmap = SKBitmap.Decode(stream)
-            ?? throw new InvalidDataException($"The Earth texture is not a valid image: {Path.GetFileName(path)}.");
+            ?? throw new InvalidDataException($"The Earth texture is not a valid image: {assetName}.");
         if (bitmap.Width < 2 || bitmap.Height < 2 || bitmap.Width != bitmap.Height * 2)
         {
             throw new InvalidDataException("Earth textures must use a 2:1 equirectangular projection.");

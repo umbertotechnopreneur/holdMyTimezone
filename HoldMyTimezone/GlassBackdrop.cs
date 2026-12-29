@@ -33,6 +33,16 @@ public sealed class GlassBackdrop : SystemBackdrop
     private ICompositionSupportsSystemBackdrop? _connectedTarget;
     private DesktopAcrylicController? _controller;
     private SystemBackdropConfiguration? _configuration;
+    private float _installedTintOpacity;
+    private int _surfaceOpacity = 100;
+
+    /// <summary>Applies the requested transparency to the material while leaving foreground content opaque.</summary>
+    internal static void ApplySurfaceOpacity(Window window, int percent)
+    {
+        if (window.SystemBackdrop is not GlassBackdrop glass) return;
+        glass._surfaceOpacity = Math.Clamp(percent, 25, 100);
+        glass.ApplySurfaceOpacity();
+    }
 
     #endregion
 
@@ -64,6 +74,8 @@ public sealed class GlassBackdrop : SystemBackdrop
             CopyFrameworkConfiguration(connectedTarget, xamlRoot);
             _controller = new DesktopAcrylicController { Kind = DesktopAcrylicKind.Thin };
             _controller.SetSystemBackdropConfiguration(_configuration);
+            _installedTintOpacity = _controller.TintOpacity;
+            ApplySurfaceOpacity();
             if (!_controller.AddSystemBackdropTarget(connectedTarget))
             {
                 throw new InvalidOperationException("The desktop Acrylic controller could not attach to its window.");
@@ -104,6 +116,7 @@ public sealed class GlassBackdrop : SystemBackdrop
 
         RequireConnectedTarget(target);
         CopyFrameworkConfiguration(target, xamlRoot);
+        ApplySurfaceOpacity();
     }
 
     /// <summary>Disconnects and disposes the native material before the window is released.</summary>
@@ -150,6 +163,13 @@ public sealed class GlassBackdrop : SystemBackdrop
         {
             throw new InvalidOperationException("The glass material received an event for an unconnected window.");
         }
+    }
+
+    private void ApplySurfaceOpacity()
+    {
+        if (_controller is null || _configuration is null) return;
+        if (_surfaceOpacity == 100 && _controller.TintOpacity == _installedTintOpacity) return;
+        _controller.TintOpacity = _configuration.IsHighContrast ? _installedTintOpacity : _installedTintOpacity * _surfaceOpacity / 100f;
     }
 
     #endregion

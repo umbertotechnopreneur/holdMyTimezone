@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+using HoldMyTimezone.Services;
+
 namespace HoldMyTimezone.Application;
 
 /// <summary>Owns the planner's reference input and last complete projection independently of its controls.</summary>
@@ -8,6 +10,7 @@ public sealed class AvailabilityPlannerSession
     private string? _cityId;
     private DateTime? _date;
     private TimeSpan _time = TimeSpan.MinValue;
+    private TimeSpan? _referenceOffset;
     private bool _isLive = true;
 
     /// <summary>Gets the last successfully loaded timetable.</summary>
@@ -19,11 +22,47 @@ public sealed class AvailabilityPlannerSession
     /// <summary>Checks the same schedule rules used by durable saving.</summary>
     public static bool IsScheduleValid(AvailabilitySchedule schedule) => AvailabilityPlannerService.IsValid(schedule);
 
+    /// <summary>Finds contiguous intervals using the individual city cells.</summary>
+    public static IReadOnlyList<AvailabilityMeeting> FindMeetings(AvailabilityPlannerSnapshot snapshot,
+        IReadOnlySet<string> cities, DateTimeOffset earliestUtc, int durationMinutes, bool allowReserve)
+    {
+        if (durationMinutes is < 15 or > 240 || cities.Count == 0) return [];
+
+        var selected = snapshot.Cities.Select((city, index) => (city.Clock, Index: index))
+            .Where(city => cities.Contains(city.Clock.CityId))
+            .Select(city => (city.Clock.CityName, city.Index, Zone: TimeZoneInfo.FindSystemTimeZoneById(city.Clock.TimeZoneId))).ToArray();
+        if (selected.Length != cities.Count) return [];
+
+        var meetings = new List<AvailabilityMeeting>();
+        for (var index = 0; index < snapshot.Rows.Count && meetings.Count < 12; index++)
+        {
+            var start = snapshot.Rows[index].StartUtc;
+            if (start < earliestUtc) continue;
+            var end = start.AddMinutes(durationMinutes);
+            var cursor = start;
+            var usesReserve = false;
+            for (var next = index; next < snapshot.Rows.Count && cursor < end; next++)
+            {
+                var row = snapshot.Rows[next];
+                if (row.StartUtc != cursor || selected.Any(city => row.Cells[city.Index].State is AvailabilityState.Unknown or AvailabilityState.Unavailable))
+                    break;
+                usesReserve |= selected.Any(city => row.Cells[city.Index].State == AvailabilityState.Reserve);
+                if (usesReserve && !allowReserve) break;
+                cursor = row.EndUtc;
+            }
+            if (cursor < end) continue;
+
+            meetings.Add(new AvailabilityMeeting(start, end, usesReserve, selected.Select(city => new AvailabilityMeetingCity(
+                city.CityName, TimeZoneRules.ConvertTime(start, city.Zone), TimeZoneRules.ConvertTime(end, city.Zone))).ToArray()));
+        }
+        return meetings.AsReadOnly();
+    }
+
     /// <summary>Gets the current complete request, or null while an edit is incomplete.</summary>
     public AvailabilityPlannerRequest? Request => _isLive
         ? new(_cityId, StepMinutes: StepMinutes)
         : _cityId is not null && _date is { } date && _time >= TimeSpan.Zero
-            ? new(_cityId, date.Date + _time, StepMinutes)
+            ? new(_cityId, date.Date + _time, StepMinutes) { ReferenceOffset = _referenceOffset }
             : null;
 
     /// <summary>Captures the user's reference input for conversion, even while incomplete.</summary>
@@ -32,6 +71,7 @@ public sealed class AvailabilityPlannerSession
         _cityId = cityId;
         _date = date;
         _time = time;
+        _referenceOffset = null;
         _isLive = false;
     }
 
@@ -75,6 +115,7 @@ public sealed class AvailabilityPlannerSession
         {
             _date = replacement.Clock.LocalTime.Date;
             _time = replacement.Clock.LocalTime.TimeOfDay;
+            _referenceOffset = replacement.Clock.LocalTime.Offset;
         }
         else
         {
@@ -89,5 +130,6 @@ public sealed class AvailabilityPlannerSession
         _cityId = snapshot.ReferenceCityId;
         _date = snapshot.ReferenceLocalTime.Date;
         _time = snapshot.ReferenceLocalTime.TimeOfDay;
+        _referenceOffset = snapshot.ReferenceLocalTime.Offset;
     }
 }

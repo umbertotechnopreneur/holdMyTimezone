@@ -41,6 +41,9 @@ public sealed class AvailabilityPlannerControl : UserControl
     private readonly TextBlock _nowLabel = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly Hyperlink _weatherSetup = new();
     private readonly MenuFlyoutItem _exportPdf = new() { IsEnabled = false };
+    private readonly MenuFlyoutItem _findMeetings = new() { IsEnabled = false };
+    private readonly ToggleMenuFlyoutItem _expandGroups = new();
+    private AvailabilityPlannerSnapshot? _sourceSnapshot;
     private readonly TextBlock _weatherStatus = new() { FontSize = 13, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _selection = new() { FontSize = 13, IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _legend = new() { FontSize = 13, TextWrapping = TextWrapping.Wrap };
@@ -142,7 +145,7 @@ public sealed class AvailabilityPlannerControl : UserControl
         }
         menu.Items.OfType<MenuFlyoutSubItem>().FirstOrDefault(item => Equals(item.Tag, "Window.Options"))
             ?.Items.Add(_emptyCellsOption);
-        MenuFlyoutItemBase[] commands = [_hours, _step, _weekStart, _palettes, new MenuFlyoutSeparator(), _exportPdf, _openClocks, new MenuFlyoutSeparator()];
+        MenuFlyoutItemBase[] commands = [_hours, _step, _weekStart, _palettes, _expandGroups, new MenuFlyoutSeparator(), _findMeetings, _exportPdf, _openClocks, new MenuFlyoutSeparator()];
         for (var index = commands.Length - 1; index >= 0; index--) menu.Items.Insert(0, commands[index]);
         _more.Flyout = menu;
     }
@@ -157,6 +160,9 @@ public sealed class AvailabilityPlannerControl : UserControl
     public event Action? WeatherSetupRequested;
     /// <summary>Requests a PDF of the currently displayed logical interval.</summary>
     public event Action<AvailabilityPdfRequest>? ExportPdfRequested;
+
+    /// <summary>Requests meeting suggestions from the displayed timetable.</summary>
+    public event Action<DateTimeOffset>? FindMeetingsRequested;
 
     /// <summary>Prevents concurrent export dialogs while leaving the timetable visible.</summary>
     public void SetExportBusy(bool busy)
@@ -224,7 +230,7 @@ public sealed class AvailabilityPlannerControl : UserControl
         _openClocks.Icon = new SymbolIcon { Symbol = Symbol.World };
         var menu = new MenuFlyout();
         menu.Items.Add(_hours); menu.Items.Add(_step); menu.Items.Add(_weekStart); menu.Items.Add(_palettes);
-        menu.Items.Add(new MenuFlyoutSeparator()); menu.Items.Add(_exportPdf);
+        menu.Items.Add(_expandGroups); menu.Items.Add(new MenuFlyoutSeparator()); menu.Items.Add(_findMeetings); menu.Items.Add(_exportPdf);
         menu.Items.Add(_openClocks);
         _more.Flyout = menu;
         var toolbarSurface = new Border
@@ -278,6 +284,14 @@ public sealed class AvailabilityPlannerControl : UserControl
                 ExportPdfRequested?.Invoke(new(_snapshot, _timeline.VisibleStartUtc ?? _snapshot.InstantUtc,
                     _visibleHours, _strings.Language, _emptyCells, _compactHeaders, _timeline.SelectedStartUtc, _palette));
         };
+        _findMeetings.Click += (_, _) =>
+        {
+            if (_snapshot is { } snapshot) FindMeetingsRequested?.Invoke(_timeline.SelectedStartUtc ?? snapshot.InstantUtc);
+        };
+        _expandGroups.Click += (_, _) =>
+        {
+            if (_sourceSnapshot is { } original) Apply(original, _strings, navigate: false, updateReference: false);
+        };
         Content = root;
     }
 
@@ -316,6 +330,8 @@ public sealed class AvailabilityPlannerControl : UserControl
         _step30.Text = strings.Translate("Planner.Minutes30");
         _step60.Text = strings.Translate("Planner.Minutes60");
         _exportPdf.Text = strings.Translate("Planner.ExportPdf");
+        _findMeetings.Text = strings.Translate("Planner.FindMeetings");
+        _expandGroups.Text = strings.Translate("Planner.ExpandGroups");
         _nowLabel.Text = strings.Translate("Planner.NowLabel");
         _weatherSetup.Inlines.Clear();
         _weatherSetup.Inlines.Add(new Run { Text = strings.Translate("Planner.ConfigureWeather") });
@@ -347,8 +363,19 @@ public sealed class AvailabilityPlannerControl : UserControl
     /// <summary>Applies a complete snapshot without executing application operations.</summary>
     public void Apply(AvailabilityPlannerSnapshot snapshot, LocalizationService strings, bool navigate, bool updateReference = true)
     {
+        _sourceSnapshot = snapshot;
+        _expandGroups.IsEnabled = snapshot.DisplayGroups?.Any(group => group.CityIndices.Count > 1) == true;
+        if (_expandGroups.IsEnabled && _expandGroups.IsChecked)
+        {
+            snapshot = snapshot with
+            {
+                DisplayGroups = null,
+                Rows = snapshot.Rows.Select(row => row with { GroupedCells = null }).ToArray()
+            };
+        }
         _snapshot = snapshot; _strings = strings; _rendering = true;
         _exportPdf.IsEnabled = !_exportBusy;
+        _findMeetings.IsEnabled = snapshot.Cities.Count > 0;
         ApplyLocalization(strings);
         if (updateReference)
         {
@@ -374,6 +401,10 @@ public sealed class AvailabilityPlannerControl : UserControl
             + (status.IsProviderConfigured && status.State == "unavailable" ? strings.Translate("WeatherSetup.ConfiguredUnavailable") : strings.Translate(statusKey)) + "  "
         });
         _weatherStatus.Inlines.Add(_weatherSetup);
+        var weatherTimes = snapshot.Cities.Where(city => city.Clock.Weather is { IsFresh: true })
+            .Select(city => $"{city.Clock.CityName} · {city.Clock.Weather!.ObservedAtUtc.UtcDateTime.ToString("g", strings.Culture)} UTC")
+            .ToArray();
+        ToolTipService.SetToolTip(_weatherStatus, weatherTimes.Length == 0 ? null : string.Join('\n', weatherTimes));
         _legend.Inlines.Clear();
         _legend.Inlines.Add(new Run
         {
@@ -401,7 +432,8 @@ public sealed class AvailabilityPlannerControl : UserControl
 
     internal void UpdateNow(AvailabilityPlannerSnapshot snapshot)
     {
-        _snapshot = snapshot;
+        _sourceSnapshot = snapshot;
+        if (_snapshot is not null) _snapshot = _snapshot with { NowUtc = snapshot.NowUtc };
         _timeline.UpdateNow(snapshot.NowUtc);
     }
 

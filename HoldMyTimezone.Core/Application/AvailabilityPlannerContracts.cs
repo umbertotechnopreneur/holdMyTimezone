@@ -4,6 +4,13 @@ namespace HoldMyTimezone.Application;
 /// <summary>Identifies a source-backed availability result for an entire time slot.</summary>
 public enum AvailabilityState { Available, Reserve, Unavailable, Unknown }
 
+/// <summary>Contains one city's local endpoints for a suggested meeting.</summary>
+public sealed record AvailabilityMeetingCity(string Name, DateTimeOffset LocalStart, DateTimeOffset LocalEnd);
+
+/// <summary>Contains the UTC interval and corresponding city-local times.</summary>
+public sealed record AvailabilityMeeting(DateTimeOffset StartUtc, DateTimeOffset EndUtc,
+    bool UsesReserve, IReadOnlyList<AvailabilityMeetingCity> Cities);
+
 /// <summary>Overrides one local calendar day before holiday and weekly rules.</summary>
 public sealed record AvailabilityException(DateOnly Date, AvailabilityState State);
 
@@ -16,6 +23,8 @@ public sealed record AvailabilitySchedule(string CityId, TimeOnly Start, TimeOnl
 public sealed record AvailabilityPlannerRequest(string? ReferenceCityId = null,
     DateTime? ReferenceLocalTime = null, int StepMinutes = 30)
 {
+    /// <summary>Gets the chosen UTC offset when the reference time repeats.</summary>
+    public TimeSpan? ReferenceOffset { get; init; }
     /// <summary>Includes optional observations when refreshing an already usable planner.</summary>
     public bool IncludeObservations { get; init; } = true;
 }

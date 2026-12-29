@@ -230,6 +230,7 @@ VBWR E -->
                                        IsTextSelectionEnabled="True" AutomationProperties.LiveSetting="Polite" />
                             <Button x:Name="SaveZipButton" Tag="About.SaveZip" Click="PrepareDiagnostics_Click"
                                     IsEnabled="False" Content="Save ZIP" />
+                            <Button Tag="About.ManageArchives" Click="ManageArchives_Click" Content="Manage saved ZIPs" />
                             <Button
                                 x:Name="EmailDiagnosticsButton" IsEnabled="False"
                                 Tag="About.EmailDiagnostics"

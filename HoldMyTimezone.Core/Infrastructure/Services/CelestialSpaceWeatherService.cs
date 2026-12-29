@@ -43,6 +43,7 @@ internal static class CelestialSpaceWeatherService
     private static readonly Regex ValidityPattern = new(@"(?:Valid From|Valid To|Now Valid Until|Begin Time):\s*(?<value>\d{4}\s+[A-Za-z]{3}\s+\d{2}\s+\d{4})\s+UTC", RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
     private static DateTimeOffset _lastRefreshAttemptUtc;
     private static Task<SpaceWeatherPayload>? _refresh;
+    private static SpaceWeatherPayload _lastSuccess = SpaceWeatherPayload.Empty;
 
     #endregion
 
@@ -59,16 +60,26 @@ internal static class CelestialSpaceWeatherService
         var instant = instantUtc.ToUniversalTime();
         if ((instant - DateTimeOffset.UtcNow).Duration() > RelevantInstantWindow)
         {
-            return new SpaceWeatherProjection(SpaceWeatherSnapshot.Empty, []);
+            return new SpaceWeatherProjection(SpaceWeatherSnapshot.Empty with { State = CelestialFeedState.OutsideRange }, []);
         }
 
+        if (LocalAstronomy.OptionalWorkPaused)
+            return new SpaceWeatherProjection(SpaceWeatherSnapshot.Empty with { State = CelestialFeedState.Paused }, []);
+
         var payload = await GetPayloadAsync(cancellationToken).ConfigureAwait(false);
+        if (payload.RetrievedUtc == DateTimeOffset.MinValue)
+        {
+            var previous = Volatile.Read(ref _lastSuccess).RetrievedUtc;
+            var status = previous == DateTimeOffset.MinValue ? CelestialFeedState.Unavailable : CelestialFeedState.Stale;
+            return new SpaceWeatherProjection(SpaceWeatherSnapshot.Empty with { State = status, RetrievedUtc = previous }, []);
+        }
         var localPayload = payload with
         {
             ActiveAlerts = Array.AsReadOnly(payload.ActiveAlerts
             .Where(alert => IsRelevantAlert(alert, instant)).ToArray())
         };
-        var snapshot = new SpaceWeatherSnapshot(payload.RetrievedUtc, payload.KpForecast, localPayload.ActiveAlerts);
+        var snapshot = new SpaceWeatherSnapshot(payload.RetrievedUtc, payload.KpForecast, localPayload.ActiveAlerts)
+        { State = CelestialFeedState.Available };
         return new SpaceWeatherProjection(snapshot, BuildAgenda(localPayload, instant, zone));
     }
 
@@ -101,6 +112,7 @@ internal static class CelestialSpaceWeatherService
     private static Task<SpaceWeatherPayload> GetPayloadAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (LocalAstronomy.OptionalWorkPaused) return Task.FromResult(SpaceWeatherPayload.Empty);
         Task<SpaceWeatherPayload> refresh;
         lock (RefreshLock)
         {
@@ -125,7 +137,9 @@ internal static class CelestialSpaceWeatherService
             var kp = GetJsonAsync<KpResponse[]>(KpForecastUri);
             var alerts = GetJsonAsync<AlertResponse[]>(AlertsUri);
             await Task.WhenAll(kp, alerts).ConfigureAwait(false);
-            return ParsePayload(await kp.ConfigureAwait(false), await alerts.ConfigureAwait(false), now);
+            var payload = ParsePayload(await kp.ConfigureAwait(false), await alerts.ConfigureAwait(false), now);
+            Volatile.Write(ref _lastSuccess, payload);
+            return payload;
         }
         catch (Exception error) when (error is HttpRequestException or IOException or JsonException or FormatException or OperationCanceledException)
         {

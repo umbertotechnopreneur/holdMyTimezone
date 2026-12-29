@@ -121,7 +121,7 @@ internal sealed class AstronomyWindowController
         ArgumentNullException.ThrowIfNull(settings);
         var appearance = WindowAppearanceSettings.Get(settings, _windowKey);
         _placement.ApplyTaskbarVisibility(appearance.ShowInTaskbar);
-        _root.Opacity = appearance.OpacityPercent / 100d;
+        GlassBackdrop.ApplySurfaceOpacity(_window, appearance.OpacityPercent);
         if (_appWindow.Presenter is OverlappedPresenter presenter)
         {
             presenter.IsAlwaysOnTop = appearance.AlwaysOnTop;

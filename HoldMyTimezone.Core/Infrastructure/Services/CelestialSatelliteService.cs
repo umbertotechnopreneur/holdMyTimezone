@@ -36,6 +36,7 @@ internal static class CelestialSatelliteService
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
     private static readonly SemaphoreSlim RefreshGate = new(1, 1);
     private static DateTimeOffset? _lastRefreshAttemptUtc;
+    private static DateTimeOffset? _lastSuccessfulDownloadUtc;
     private static bool _requestDisabled;
     private static IReadOnlyDictionary<int, Tle> _elementsByCatalogNumber = new Dictionary<int, Tle>();
 
@@ -44,7 +45,7 @@ internal static class CelestialSatelliteService
     #region Methods and properties
 
     /// <summary>Returns above-horizon positions only when the requested instant and orbital elements are recent.</summary>
-    internal static async Task<IReadOnlyList<CelestialSatellitePosition>> GetPositionsAsync(
+    internal static async Task<(IReadOnlyList<CelestialSatellitePosition> Positions, CelestialFeedState State, DateTimeOffset? RetrievedUtc)> GetPositionsAsync(
         CelestialSnapshot snapshot, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -53,8 +54,9 @@ internal static class CelestialSatelliteService
         var now = DateTimeOffset.UtcNow;
         if ((instant - now).Duration() > CurrentSkyWindow)
         {
-            return [];
+            return ([], CelestialFeedState.OutsideRange, null);
         }
+        if (LocalAstronomy.OptionalWorkPaused) return ([], CelestialFeedState.Paused, null);
 
         var catalog = CelestialSkyCatalog.Current;
         await RefreshGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -62,7 +64,7 @@ internal static class CelestialSatelliteService
         {
             if (_requestDisabled)
             {
-                return [];
+                return ([], CelestialFeedState.Unavailable, _lastSuccessfulDownloadUtc);
             }
 
             now = DateTimeOffset.UtcNow;
@@ -80,7 +82,7 @@ internal static class CelestialSatelliteService
                         // CelesTrak asks clients to stop requesting this feed after a non-200 response.
                         _requestDisabled = true;
                         _elementsByCatalogNumber = new Dictionary<int, Tle>();
-                        return [];
+                        return ([], CelestialFeedState.Unavailable, _lastSuccessfulDownloadUtc);
                     }
                     var content = await response.Content.ReadAsStringAsync(CancellationToken.None).ConfigureAwait(false);
                     var lines = content.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -91,6 +93,7 @@ internal static class CelestialSatelliteService
                         .GroupBy(element => checked((int)element.NoradNumber))
                         .ToDictionary(group => group.Key, group => group.MaxBy(element => element.Epoch)!);
                     _elementsByCatalogNumber = approvedElements;
+                    if (approvedElements.Count > 0) _lastSuccessfulDownloadUtc = now;
                 }
                 catch (Exception error) when (error is (HttpRequestException or IOException or FormatException or ArgumentException
                         or OverflowException or SGPdotNET.Exception.TleException or OperationCanceledException))
@@ -104,6 +107,7 @@ internal static class CelestialSatelliteService
             var station = new GroundStation(new GeodeticCoordinate(
                 Angle.FromDegrees(snapshot.Latitude), Angle.FromDegrees(snapshot.Longitude), 0));
             var positions = new List<CelestialSatellitePosition>();
+            var projected = 0;
             foreach (var identity in catalog.Satellites)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -123,9 +127,10 @@ internal static class CelestialSatelliteService
                     var observation = station.Observe(new Satellite(elements), instant.UtcDateTime);
                     var altitude = observation.Elevation.Degrees;
                     var azimuth = observation.Azimuth.Degrees;
-                    if (double.IsFinite(altitude) && double.IsFinite(azimuth) && altitude >= 0)
+                    if (double.IsFinite(altitude) && double.IsFinite(azimuth))
                     {
-                        positions.Add(new CelestialSatellitePosition(identity.Id, altitude, azimuth, epoch));
+                        projected++;
+                        if (altitude >= 0) positions.Add(new CelestialSatellitePosition(identity.Id, altitude, azimuth, epoch));
                     }
 
                 }
@@ -135,7 +140,9 @@ internal static class CelestialSatelliteService
                 }
             }
 
-            return positions.AsReadOnly();
+            var status = projected > 0 ? CelestialFeedState.Available
+                : _lastSuccessfulDownloadUtc.HasValue ? CelestialFeedState.Stale : CelestialFeedState.Unavailable;
+            return (positions.AsReadOnly(), status, _lastSuccessfulDownloadUtc);
         }
         finally
         {

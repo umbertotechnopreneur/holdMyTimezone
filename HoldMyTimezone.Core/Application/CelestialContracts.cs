@@ -105,11 +105,17 @@ public sealed record SpaceWeatherAlert(
     string Id, DateTimeOffset IssuedUtc, DateTimeOffset? ValidFromUtc, DateTimeOffset? ValidToUtc,
     SpaceWeatherEventKind Kind, int? NoaaScale, double? KpIndex, string Summary);
 
+/// <summary>Describes the freshness of an optional feed independently of what it detected.</summary>
+public enum CelestialFeedState { NotRequested, Available, OutsideRange, Unavailable, Stale, Paused }
+
 /// <summary>Contains the cached NOAA SWPC space-weather feed used to add significant conditions to a local agenda.</summary>
 public sealed record SpaceWeatherSnapshot(
     DateTimeOffset RetrievedUtc, IReadOnlyList<SpaceWeatherKpForecast> KpForecast,
     IReadOnlyList<SpaceWeatherAlert> ActiveAlerts)
 {
+    /// <summary>Describes whether the current NOAA data covers the selection.</summary>
+    public CelestialFeedState State { get; init; }
+
     /// <summary>Represents an unavailable or intentionally inapplicable live feed without inventing space-weather data.</summary>
     public static SpaceWeatherSnapshot Empty { get; } = new(DateTimeOffset.MinValue, [], []);
 }
@@ -169,6 +175,12 @@ public sealed record CelestialSnapshot(
 
     /// <summary>Contains recent optional satellite positions; empty when current orbital elements are unavailable or the instant is historical.</summary>
     public IReadOnlyList<CelestialSatellitePosition> Satellites { get; init; } = [];
+
+    /// <summary>Distinguishes an empty sky from unavailable or outdated orbital elements.</summary>
+    public CelestialFeedState SatelliteState { get; init; }
+
+    /// <summary>Records when CelesTrak last supplied usable catalog elements.</summary>
+    public DateTimeOffset? SatelliteRetrievedUtc { get; init; }
 
     /// <summary>Provides the current tropical solar sector independently of astronomical constellation figures.</summary>
     public required CelestialZodiacSnapshot Zodiac { get; init; }

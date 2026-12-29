@@ -163,6 +163,14 @@ public sealed partial class AboutWindow : Window
             "About.LogFolderOpened");
     }
 
+    /// <summary>Opens the archive folder for user-managed review and cleanup.</summary>
+    private async void ManageArchives_Click(object sender, RoutedEventArgs e)
+    {
+        await RunDiagnosticsActionAsync(
+            cancellationToken => _application.OpenSupportArchiveFolderAsync(cancellationToken),
+            "About.ArchiveFolderOpened");
+    }
+
     /// <summary>Requests the diagnostic log sharing action through the application facade.</summary>
     private async void ShareLogButton_Click(object sender, RoutedEventArgs e)
     {

@@ -54,6 +54,7 @@ internal sealed class CustomTitleBarController : IDisposable
     private readonly Func<IEnumerable<FrameworkElement>> _interactiveElements;
     private readonly Grid _rootGrid;
     private readonly bool _allowAutoHide;
+    private readonly AccessibilitySettings _accessibility = new();
     private TitleBarOverlayLayout? _overlayLayout;
     private readonly Border _revealSurface;
     private readonly InputNonClientPointerSource _pointerSource;
@@ -523,10 +524,11 @@ internal sealed class CustomTitleBarController : IDisposable
             || (_xamlRoot is not null && VisualTreeHelper.GetOpenPopupsForXamlRoot(_xamlRoot).Count > 0);
         _visibility.SetInteractionProtection(protectedInteraction);
         // A contact that began on hidden chrome must finish before any delayed or settings-driven reveal.
-        var desiredVisible = !_allowAutoHide
+        var highContrast = _accessibility.HighContrast;
+        var desiredVisible = !_allowAutoHide || highContrast
             || (!_visibility.IsRevealContactPending && (!_autoHideEnabled || _visibility.ShouldShowChrome(_chromeVisible)));
         var visible = _transition.Update(desiredVisible, Stopwatch.GetElapsedTime(_transitionOrigin),
-            immediate: immediate || protectedInteraction || !AutoHideEnabled);
+            immediate: immediate || protectedInteraction || !AutoHideEnabled || highContrast);
         _transitionTimer.Stop();
         if (_transition.HasPendingTransition && _root.IsLoaded && _appWindow.IsVisible)
         {

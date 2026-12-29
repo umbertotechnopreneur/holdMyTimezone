@@ -40,6 +40,14 @@ internal sealed class WindowPlacementService : IDisposable
     #region Fields
 
     private static readonly HashSet<WindowPlacementService> ActivePlacements = [];
+
+    /// <summary>Signals that the system clock changed or the computer resumed.</summary>
+    internal static event Action? SystemClockChanged;
+
+    /// <summary>Returns the shell state of a tracked window without changing its activation.</summary>
+    internal static OverlappedPresenterState? GetWindowState(string key) =>
+        ActivePlacements.FirstOrDefault(placement => !placement._disposed && !placement._closeSaveStarted &&
+            placement._windowKey == key)?._appWindow.Presenter is OverlappedPresenter presenter ? presenter.State : null;
     private static bool s_preservingWorkspace;
     private static Task? s_shutdownPreparation;
     private const uint WmGetMinMaxInfo = 0x0024;
@@ -1035,6 +1043,16 @@ internal sealed class WindowPlacementService : IDisposable
     /// <summary>Handles native minimum-size messages and forwards all other window messages.</summary>
     private IntPtr WindowSubclassProc(IntPtr windowHandle, uint message, IntPtr wParam, IntPtr lParam, nuint subclassId, nuint referenceData)
     {
+        const uint timeChange = 0x001E;
+        const uint powerBroadcast = 0x0218;
+        const int resumeAutomatic = 0x0012;
+        if (_windowKey == WindowStateKeys.Main &&
+            (message == timeChange || (message == powerBroadcast && wParam == (IntPtr)resumeAutomatic)))
+        {
+            // Run refresh after returning to Windows from the native window procedure.
+            _root.DispatcherQueue.TryEnqueue(() => SystemClockChanged?.Invoke());
+        }
+
         if (message == WmGetMinMaxInfo)
         {
             // Native resizing precedes XAML DPI events. In particular, stale larger minima must not block a DPI decrease.

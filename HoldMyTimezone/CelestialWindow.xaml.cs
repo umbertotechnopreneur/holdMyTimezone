@@ -588,9 +588,11 @@ internal sealed partial class CelestialWindow : Window
                     var enriched = await _application.GetCelestialAsync(
                         request with { IncludeSatellites = true }, cancellation.Token);
                     cancellation.Token.ThrowIfCancellationRequested();
-                    if (enriched.Succeeded && enriched.Value is { Satellites.Count: > 0 } enrichedSky)
+                    if (enriched.Succeeded && enriched.Value is { } enrichedSky)
                     {
-                        ShowLocalSky(enrichedSky);
+                        if (enrichedSky.Satellites.Count > 0) ShowLocalSky(enrichedSky);
+                        AppendFeedStatus("CelesTrak", enrichedSky.SatelliteState, enrichedSky.SatelliteRetrievedUtc,
+                            enrichedSky.Satellites.Count == 0 ? "Celestial.Feed.NoSatellites" : "Celestial.Feed.Available");
                     }
                     else if (!enriched.Succeeded)
                     {
@@ -614,6 +616,10 @@ internal sealed partial class CelestialWindow : Window
                     if (enrichedAgenda.Succeeded && enrichedAgenda.Value is { } updatedAgenda)
                     {
                         RenderAgenda(updatedAgenda);
+                        var weather = updatedAgenda.SpaceWeather;
+                        AppendFeedStatus("NOAA SWPC", weather.State,
+                            weather.RetrievedUtc == DateTimeOffset.MinValue ? null : weather.RetrievedUtc,
+                            weather.ActiveAlerts.Count == 0 ? "Celestial.Feed.NoAlerts" : "Celestial.Feed.Available");
                     }
                 }
             }
@@ -1222,6 +1228,21 @@ internal sealed partial class CelestialWindow : Window
     private void SetStatus(string key)
     {
         StatusText.Text = T(key);
+        UiLocalization.SetAccessibleLabel(StatusText, StatusText.Text);
+    }
+
+    /// <summary>Adds provider coverage and the last successful refresh to the existing view status.</summary>
+    private void AppendFeedStatus(string provider, CelestialFeedState state, DateTimeOffset? retrievedUtc, string availableKey)
+    {
+        var key = state switch
+        {
+            CelestialFeedState.NotRequested => null,
+            CelestialFeedState.Available => availableKey,
+            _ => $"Celestial.Feed.{state}"
+        };
+        if (key is null) return;
+        var freshness = retrievedUtc is { } retrieved ? $" ({retrieved.UtcDateTime:g} UTC)" : string.Empty;
+        StatusText.Text += $"\n{provider} · {T(key)}{freshness}";
         UiLocalization.SetAccessibleLabel(StatusText, StatusText.Text);
     }
 

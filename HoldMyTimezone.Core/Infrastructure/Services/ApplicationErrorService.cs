@@ -137,6 +137,18 @@ public static class ApplicationErrorService
         return path;
     }
 
+    /// <summary>Asks before restoring a previous settings snapshot, including before WinUI startup.</summary>
+    internal static bool ConfirmSettingsRecovery(Exception error)
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+
+        _ = Record(error, "SettingsRecovery");
+        var strings = new LocalizationService("system");
+        const uint yesNoWarningDefaultNo = 0x00000004 | 0x00000030 | 0x00000100;
+        const int yes = 6;
+        return MessageBox(IntPtr.Zero, strings.Translate("Settings.RecoverPrevious"), "HoldMyTimezone", yesNoWarningDefaultNo) == yes;
+    }
+
     #endregion
 
     #region Implementation

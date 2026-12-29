@@ -10,10 +10,25 @@ namespace HoldMyTimezone.Application;
 /// <summary>Constructs only the desktop widget services after runtime ownership is acquired.</summary>
 public static class HoldMyTimezoneApplicationFactory
 {
+    /// <summary>Releases optional resources before the memory watchdog requests shutdown.</summary>
+    public static void RelieveMemoryPressure() => LocalAstronomy.RelieveMemoryPressure();
 
     #region Methods and properties
     /// <summary>Loads the stable installation identity without opening activity history.</summary>
-    public static string LoadInstallationId() => new LocalStore().LoadSettings().InstallationId;
+    public static string LoadInstallationId()
+    {
+        var store = new LocalStore();
+        try
+        {
+            return store.LoadSettings().InstallationId;
+        }
+        catch (Exception error) when (error is System.Text.Json.JsonException or InvalidDataException)
+        {
+            var recovered = store.RecoverSettings(() => ApplicationErrorService.ConfirmSettingsRecovery(error));
+            if (recovered is not null) return recovered.InstallationId;
+            throw;
+        }
+    }
 
     /// <summary>Creates the local widget facade.</summary>
     public static IHoldMyTimezoneApplication Create(ILoggerFactory? loggerFactory = null, ObservabilityHealth? observability = null) =>
@@ -222,12 +237,21 @@ public sealed partial class HoldMyTimezoneApplication : IHoldMyTimezoneApplicati
 
     /// <inheritdoc />
     public Task<OperationResult<bool>> OpenApplicationLogFolderAsync(CancellationToken cancellationToken)
+        => OpenDiagnosticFolderAsync(archiveFolder: false, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<OperationResult<bool>> OpenSupportArchiveFolderAsync(CancellationToken cancellationToken)
+        => OpenDiagnosticFolderAsync(archiveFolder: true, cancellationToken);
+
+    /// <summary>Opens a local diagnostics directory and reports shell failures through the shared result.</summary>
+    private Task<OperationResult<bool>> OpenDiagnosticFolderAsync(bool archiveFolder, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         try
         {
-            _ = _applicationLogs.OpenLogDirectory();
-            _logger.LogInformation("Application log directory opened through the diagnostics facade.");
+            if (archiveFolder) _applicationLogs.OpenSupportArchiveDirectory();
+            else _ = _applicationLogs.OpenLogDirectory();
+            _logger.LogInformation("Application diagnostics directory opened. ArchiveFolder={ArchiveFolder}", archiveFolder);
             return Task.FromResult(OperationResult<bool>.Success("diagnostics.log.folder.opened", "ApplicationLogFolderOpened", true));
         }
         catch (Exception exception) when (
@@ -326,9 +350,12 @@ public sealed partial class HoldMyTimezoneApplication : IHoldMyTimezoneApplicati
         if (request.IncludeSatellites)
         {
             var started = Stopwatch.GetTimestamp();
+            var satellites = await CelestialSatelliteService.GetPositionsAsync(snapshot, cancellationToken).ConfigureAwait(false);
             snapshot = snapshot with
             {
-                Satellites = await CelestialSatelliteService.GetPositionsAsync(snapshot, cancellationToken).ConfigureAwait(false)
+                Satellites = satellites.Positions,
+                SatelliteState = satellites.State,
+                SatelliteRetrievedUtc = satellites.RetrievedUtc
             };
             var elapsed = Stopwatch.GetElapsedTime(started);
             if (elapsed >= TimeSpan.FromSeconds(2))
@@ -441,10 +468,9 @@ public sealed partial class HoldMyTimezoneApplication : IHoldMyTimezoneApplicati
     {
         try
         {
-            var directory = Path.Combine(AppContext.BaseDirectory, "Assets", "WorldClocks", "Maps");
-            var day = await File.ReadAllBytesAsync(Path.Combine(directory, "world-map-day.png"), cancellationToken).ConfigureAwait(false);
-            var night = await File.ReadAllBytesAsync(Path.Combine(directory, "world-map-night.png"), cancellationToken).ConfigureAwait(false);
-            return OperationResult<WorldMapTextures>.Success("world-map.textures.loaded", "WorldClocksLoaded", new WorldMapTextures(day, night));
+            var textures = await Task.Run(CelestialMapService.CopyPackagedTextures, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return OperationResult<WorldMapTextures>.Success("world-map.textures.loaded", "WorldClocksLoaded", textures);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

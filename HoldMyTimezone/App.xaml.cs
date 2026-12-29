@@ -65,6 +65,7 @@ public partial class App : Microsoft.UI.Xaml.Application
         InitializeComponent();
         WindowPlacementService.PersistenceFailed += WindowPlacementService_PersistenceFailed;
         WindowPlacementService.SnappingFailed += WindowPlacementService_SnappingFailed;
+        WindowPlacementService.SystemClockChanged += SystemClockChanged;
     }
 
     #endregion
@@ -269,6 +270,30 @@ public partial class App : Microsoft.UI.Xaml.Application
     /// <summary>Starts orderly shutdown when the process memory watchdog requests it.</summary>
     internal void RequestMemoryShutdown() => MainWindow_ExitRequested(this, EventArgs.Empty);
 
+    private bool _clockRefreshPending;
+
+    private async void SystemClockChanged()
+    {
+        if (_clockRefreshPending || Volatile.Read(ref _shutdownStarted) != 0 || _applicationFacade is not { } application) return;
+
+        _clockRefreshPending = true;
+        try
+        {
+            var session = GetWorldClockSession(application);
+            if (session.CanRefreshLive) await session.RefreshAsync(_worldClockLifetime.Token);
+            if (_availabilityPlannerWindow is { } planner) await planner.RefreshProjectionAsync();
+        }
+        catch (OperationCanceledException) when (_worldClockLifetime.IsCancellationRequested) { }
+        catch (Exception error)
+        {
+            ApplicationErrorService.Report(error, "SystemClockRefresh", _uiLanguage);
+        }
+        finally
+        {
+            _clockRefreshPending = false;
+        }
+    }
+
     /// <summary>Starts orderly shutdown after the launcher requests application exit.</summary>
     private async void MainWindow_ExitRequested(object? sender, EventArgs args)
     {
@@ -331,6 +356,7 @@ public partial class App : Microsoft.UI.Xaml.Application
 
         WindowPlacementService.PersistenceFailed -= WindowPlacementService_PersistenceFailed;
         WindowPlacementService.SnappingFailed -= WindowPlacementService_SnappingFailed;
+        WindowPlacementService.SystemClockChanged -= SystemClockChanged;
         try
         {
             await LoggingBootstrapper.ShutdownAsync(_services);
@@ -721,7 +747,7 @@ public partial class App : Microsoft.UI.Xaml.Application
             var settings = await application.GetSettingsAsync(CancellationToken.None);
             if (Volatile.Read(ref _shutdownStarted) != 0) return;
             if (!settings.Succeeded || settings.Value is null) throw new InvalidOperationException("Planner settings are unavailable.");
-            created = new AvailabilityPlannerWindow(application, settings.Value);
+            created = new AvailabilityPlannerWindow(application, settings.Value, _dialogs);
             created.WeatherSettingsRequested += ShowWeatherSettings;
             created.OpenClocksRequested += ShowWorldClockOptions;
             created.SettingsSaved += SettingsSaved;
