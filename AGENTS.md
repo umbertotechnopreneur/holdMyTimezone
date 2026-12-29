@@ -12,6 +12,10 @@
 - Keep artifact retention scoped to the relevant channel and target. Preserve the previous successful set until the replacement is complete. Keep package provenance and checksums where applicable. Published release assets require separate authorization to remove.
 - Keep private business notes, credentials, machine paths, logs and generated output out of Git. Keep temporary output in the project's ignored artifacts directory and remove task-owned intermediates when done.
 - Keep open work in `.github/tasks/todo.md`, reusable lessons in `lessons.md`, durable technical decisions in `memory.md`, and the latest completed activity in `done.md`. Keep records concise and link to their source instead of duplicating it.
+- Use one public launcher under `scripts/` for the interactive menu and direct commands. Preserve existing automation and keep support files internal.
+- Use the solution root's ignored `artifacts/` for all generated builds, packages, logs and intermediates. Scope temporary files to `artifacts/tmp/` and clean each run's scratch data on success and failure. Keep project scratch out of AppData, home directories and system temp.
+- Prefer the newest compatible shared tools and package caches. Use WiX 5 for Windows installers. Recreate missing inputs after cleanup from trusted sources, validating downloads and keeping build-only copies under `artifacts/`.
+- Keep only the latest successful development set per product, platform, architecture and required channel. Stage replacements separately and retain the previous set until success. Preserve published assets and unrelated files.
 <!-- vibe-workspace:common:end -->
 
 These instructions apply to every change in this repository.
@@ -92,3 +96,7 @@ dotnet build .\HoldMyTimezone\HoldMyTimezone.csproj -c Debug-Unpackaged -p:Platf
 - Project-authored code and documentation use the canonical MIT License in `LICENSE` unless a file says otherwise; do not add commercial-use or distribution restrictions.
 - The HoldMyTimezone name, logos, icons, and project-authored brand art are outside the MIT grant; follow `TRADEMARKS.md` and asset provenance records.
 - Preserve third-party licenses and attribution in `THIRD_PARTY_NOTICES.md` and adjacent notices.
+
+## Local build layout
+
+Run `pwsh -NoProfile -File ./scripts/HoldMyTimezone.ps1` from this checkout for the menu. Use direct commands for automation.
