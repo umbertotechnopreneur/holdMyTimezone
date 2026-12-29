@@ -53,6 +53,9 @@ public sealed partial class MainWindow : Window
     /// <summary>Publishes committed widget preferences to the open windows.</summary>
     public event Action<AppSettings>? SettingsApplied;
 
+    /// <summary>Publishes a home-city change whose dependents need refreshing.</summary>
+    internal event Action<AppSettings>? HomeCityChanged;
+
     /// <summary>Requests fresh weather after the shared key has been verified and saved.</summary>
     public event Action? WeatherConfigurationChanged;
 
@@ -88,6 +91,7 @@ public sealed partial class MainWindow : Window
         RootGrid.Loaded += Root_Loaded;
         _homeCityTimer.Tick += HomeCityTimer_Tick;
         Closed += Window_Closed;
+        WindowPlacementService.WorkspaceWindowsChanged += RefreshWindowInventory;
         Activated += (_, args) =>
         {
             if (args.WindowActivationState != WindowActivationState.Deactivated) RefreshWindowInventory();
@@ -140,11 +144,7 @@ public sealed partial class MainWindow : Window
         _loaded = true;
         try
         {
-            if (await _placement.RestoreAsync(RootGrid, _lifetime.Token))
-            {
-                _placement.ResizeForContent(RootGrid, LauncherOpeningWidth, LauncherOpeningHeight);
-            }
-            else
+            if (!await _placement.RestoreAsync(RootGrid, _lifetime.Token))
             {
                 _placement.ApplyDefaultBounds(RootGrid);
                 _placement.CenterOnCursorDisplay(RootGrid);
@@ -191,7 +191,6 @@ public sealed partial class MainWindow : Window
             _launcherColumns = columns;
             ArrangeCommands(LauncherTiles,
                 [.. WindowViewCatalog.All.Select(view => GetDestinationButton(view.LabelKey)), ShowAllButton], columns);
-            Grid.SetColumnSpan(ShowAllButton, columns);
         }
         var settingsColumns = args.NewSize.Width >= 560d ? 2 : 1;
         if (_settingsColumns != settingsColumns)
@@ -209,7 +208,6 @@ public sealed partial class MainWindow : Window
         "Launcher.Map" => MapButton,
         "Launcher.Globe" => GlobeButton,
         "Launcher.Calendar" => CalendarButton,
-        "Launcher.Agenda" => AgendaButton,
         "Launcher.Sky" => SkyButton,
         "Launcher.Moon" => MoonButton,
         _ => throw new ArgumentOutOfRangeException(nameof(labelKey))
@@ -266,11 +264,12 @@ public sealed partial class MainWindow : Window
             SetLauncherHint(MapButton, "Launcher.MapDescription");
             SetLauncherHint(GlobeButton, "Launcher.GlobeDescription");
             SetLauncherHint(CalendarButton, "Launcher.CalendarDescription");
-            SetLauncherHint(AgendaButton, "Launcher.AgendaDescription");
             SetLauncherHint(SkyButton, "Launcher.SkyDescription");
             SetLauncherHint(MoonButton, "Launcher.MoonDescription");
             SetLauncherHint(ShowAllButton, "Launcher.ShowAllDescription");
             SetLauncherHint(HideButton, "Launcher.HideDescription");
+            ChangeHomeCityButton.Content = T("Launcher.ChangeHomeCity");
+            RememberPlacementButton.Content = T("Window.RememberPlacement");
             (WeatherSettingsHost.Content as Controls.WeatherKeySetupControl)?.ApplyLanguage(_strings);
             ApplyHomeCity(_homeCity);
             StartupToggle.Header = T("Launcher.Startup");
@@ -289,10 +288,42 @@ public sealed partial class MainWindow : Window
             LanguageCombo.Apply(settings.UiLanguage, T("Launcher.System"));
             _placement.ApplyTaskbarVisibility(settings.MainWindowShowInTaskbar);
             _trayIcon.MenuStateProvider = CreateTrayMenuState;
+            RefreshWindowInventory();
         }
         finally
         {
             _applying = false;
+        }
+    }
+
+    /// <summary>Opens the catalog at the current home city and publishes the committed change.</summary>
+    private async void ChangeHomeCity_Click(object sender, RoutedEventArgs args)
+    {
+        if (!ChangeHomeCityButton.IsEnabled) return;
+        ChangeHomeCityButton.IsEnabled = false;
+        try
+        {
+            var catalog = await _application.GetWorldClockCityCatalogAsync(_lifetime.Token);
+            if (!catalog.Succeeded || catalog.Value is null)
+            {
+                ShowFailure(catalog.MessageKey);
+                return;
+            }
+            if (await _dialogs.ShowHomeCityAsync(_application, this, catalog.Value, _strings, _settings.HomeCityId))
+            {
+                var updated = await _application.GetSettingsAsync(_lifetime.Token);
+                if (updated.Succeeded && updated.Value is { } settings) HomeCityChanged?.Invoke(settings);
+                else ShowFailure(updated.MessageKey);
+            }
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            ApplicationErrorService.Report(exception, "LauncherHomeCitySelection", _settings.UiLanguage);
+        }
+        finally
+        {
+            if (!_lifetime.IsCancellationRequested) ChangeHomeCityButton.IsEnabled = true;
         }
     }
 
@@ -313,6 +344,7 @@ public sealed partial class MainWindow : Window
         return WindowPlacementService.GetWindowState(view.WindowKey) switch
         {
             OverlappedPresenterState.Minimized => $"{label} · {T("Window.Status.Minimized")}",
+            OverlappedPresenterState.Maximized => $"{label} · {T("Window.Status.Maximized")}",
             not null => $"{label} · {T("Window.Status.Open")}",
             _ => label
         };
@@ -358,7 +390,9 @@ public sealed partial class MainWindow : Window
     private void ApplyHomeCity(WorldClockHomeCity? city)
     {
         _homeCity = city;
-        HomeCityHeader.Visibility = city is null ? Visibility.Collapsed : Visibility.Visible;
+        HomeCityHeader.Visibility = Visibility.Visible;
+        HomeCityLabel.Text = T(city is not null && string.IsNullOrWhiteSpace(_settings.HomeCityId)
+            ? "Launcher.SuggestedHomeCity" : "WorldClock.HomeCity");
         if (city is null)
         {
             HomeCityImage.Source = null;
@@ -407,10 +441,7 @@ public sealed partial class MainWindow : Window
     private void Planner_Click(object sender, RoutedEventArgs args) => ViewRequested?.Invoke(WindowViewCatalog.Get(WindowStateKeys.AvailabilityPlanner));
 
     /// <summary>Requests the astronomical agenda window.</summary>
-    private void Calendar_Click(object sender, RoutedEventArgs args) => ViewRequested?.Invoke(WindowViewCatalog.Get(WindowStateKeys.AstronomyAgenda, CalendarViewMode.Month));
-
-    /// <summary>Opens the continuous astronomical agenda from its own launcher tile.</summary>
-    private void Agenda_Click(object sender, RoutedEventArgs args) => ViewRequested?.Invoke(WindowViewCatalog.Get(WindowStateKeys.AstronomyAgenda, CalendarViewMode.Agenda));
+    private void Calendar_Click(object sender, RoutedEventArgs args) => ViewRequested?.Invoke(WindowViewCatalog.Get(WindowStateKeys.AstronomyAgenda));
 
     /// <summary>Requests the local sky window.</summary>
     private void Sky_Click(object sender, RoutedEventArgs args) => ViewRequested?.Invoke(WindowViewCatalog.Get(WindowStateKeys.LocalSky));
@@ -426,6 +457,10 @@ public sealed partial class MainWindow : Window
 
     /// <summary>Moves the launcher into the notification area.</summary>
     private void Hide_Click(object sender, RoutedEventArgs args) => HideLauncher();
+
+    /// <summary>Lets the owner retain geometry chosen through either native or app snapping.</summary>
+    private async void RememberPlacement_Click(object sender, RoutedEventArgs args) =>
+        await WindowPlacementService.RememberPlacementAsync(this);
 
     /// <summary>Requests orderly application shutdown.</summary>
     private async void Exit_Click(object sender, RoutedEventArgs args) => await ConfirmExitAsync();
@@ -625,7 +660,10 @@ public sealed partial class MainWindow : Window
     /// <summary>Builds localized notification-area commands from the current launcher state.</summary>
     private TrayIconMenuState CreateTrayMenuState() => new(T("Tray.ShowAllWindows"),
         WindowViewCatalog.All.ToDictionary(view => view.LabelKey, GetWindowLabel, StringComparer.Ordinal),
-        T("Window.AppSettings"), T("MenuTitleAbout"), !_allowClose);
+        T("Window.AppSettings"), T("MenuTitleAbout"), !_allowClose && GetOpenPeerHandles().Count != 0);
+
+    /// <summary>Gets the existing windows eligible for the explicit foreground command.</summary>
+    private IReadOnlyList<long> GetOpenPeerHandles() => _getWorkspacePeerHandles(WinRT.Interop.WindowNative.GetWindowHandle(this).ToInt64());
 
     /// <summary>Reveals application settings from any navigation surface.</summary>
     internal void ShowApplicationSettings()
@@ -683,7 +721,7 @@ public sealed partial class MainWindow : Window
             _about.Closed += About_Closed;
         }
         if (activate) WindowPlacementService.ActivateExisting(_about);
-        else if (!_about.AppWindow.IsVisible) _about.AppWindow.Show(activateWindow: false);
+        else if (!_about.AppWindow.IsVisible) WindowPlacementService.ShowWorkspaceWindow(_about, activate: false);
         if (showLicenses) _about.ShowLicenses(activate);
     }
 
@@ -748,6 +786,7 @@ public sealed partial class MainWindow : Window
                 if (caption is not null) caption.Text = label;
             }
         }
+        ShowAllButton.IsEnabled = GetOpenPeerHandles().Count != 0;
     }
 
     private void HideLauncher()
@@ -813,6 +852,7 @@ public sealed partial class MainWindow : Window
     /// <summary>Stops pending presentation work and releases window event subscriptions and resources.</summary>
     private void Window_Closed(object sender, WindowEventArgs args)
     {
+        WindowPlacementService.WorkspaceWindowsChanged -= RefreshWindowInventory;
         _homeCityTimer.Stop();
         _homeCityTimer.Tick -= HomeCityTimer_Tick;
         _lifetime.Cancel();

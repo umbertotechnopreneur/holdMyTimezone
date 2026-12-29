@@ -234,6 +234,7 @@ internal sealed class AvailabilityPlannerWindow : Window
             _status.IsOpen = false;
             _lastFullRefreshUtc = DateTimeOffset.UtcNow;
             _session.Apply(result.Value);
+            _planner.SetReferenceMode(request.ReferenceLocalTime is null);
             _planner.Apply(result.Value, _strings, navigate);
             if (loadLocalFirst)
             {

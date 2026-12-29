@@ -99,7 +99,8 @@ internal sealed class RuntimeRequestDispatcher
                 RuntimeOperation.WindowRevealOpenV1 => ToResponse(request, await _application.RevealOpenWindowsAsync(Read<WindowRevealRequest>(request.Payload) ?? throw new ArgumentException("A window reveal request is required."), cancellationToken)),
                 RuntimeOperation.WindowStateSave => ToResponse(request, await _application.SaveWindowStateAsync(
                     ReadString(request.Payload, "windowKey"), ReadInt64(request.Payload, "windowHandle"), cancellationToken,
-                    request.Payload.TryGetProperty("isOpen", out var open) && open.ValueKind != JsonValueKind.Null ? open.GetBoolean() : null)),
+                    request.Payload.TryGetProperty("isOpen", out var open) && open.ValueKind != JsonValueKind.Null ? open.GetBoolean() : null,
+                    !request.Payload.TryGetProperty("userChangedPlacement", out _) || ReadRequiredBool(request.Payload, "userChangedPlacement"))),
                 RuntimeOperation.WindowOpenStateSet => ToResponse(request, await _application.SetWindowOpenStateAsync(ReadString(request.Payload, "windowKey"), ReadRequiredBool(request.Payload, "isOpen"), cancellationToken)),
                 RuntimeOperation.StartupStatus => ToResponse(request, await _application.GetStartupStatusAsync(cancellationToken)),
                 RuntimeOperation.StartupEnable => ToResponse(request, await _application.SetStartupEnabledAsync(true, cancellationToken)),

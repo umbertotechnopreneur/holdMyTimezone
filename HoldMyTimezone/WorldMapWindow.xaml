@@ -44,7 +44,6 @@ VBWR E -->
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition x:Name="TitleBarRightInsetColumn" Width="0" />
             </Grid.ColumnDefinitions>
             <Image
@@ -59,26 +58,20 @@ VBWR E -->
                 CharacterSpacing="70"
                 Style="{StaticResource HoldMyTimezoneTitleBarLabelStyle}"
                 TextTrimming="CharacterEllipsis" />
-            <TextBlock
-                x:Name="ReferenceInstantText"
-                Grid.Column="3"
-                Margin="0,0,16,0"
-                VerticalAlignment="Center"
-                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                FontSize="13"
-                MaxWidth="200"
-                TextTrimming="CharacterEllipsis" />
-            <Button x:Name="WindowMenuButton" Grid.Column="4" Width="36"
+            <Button x:Name="WindowMenuButton" Grid.Column="3" Width="36"
                     Style="{StaticResource HoldMyTimezoneTitleBarCommandButtonStyle}"
                     AutomationProperties.AutomationId="WorldMap.Menu">
                 <SymbolIcon Symbol="More" AutomationProperties.AccessibilityView="Raw" />
             </Button>
         </Grid>
 
-        <controls:WorldDayNightMapControl
-            x:Name="WorldMapControl"
-            Grid.Row="1"
-            Visibility="Collapsed" />
+        <Grid Grid.Row="1">
+            <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+            <controls:WorldDayNightMapControl x:Name="WorldMapControl" Visibility="Collapsed" />
+            <TextBlock x:Name="ReferenceInstantText" Grid.Row="1" Margin="8,2,8,6"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12"
+                       TextWrapping="Wrap" HorizontalAlignment="Center" TextAlignment="Center" />
+        </Grid>
         <ProgressRing
             x:Name="LoadingIndicator"
             Grid.Row="1"

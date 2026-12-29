@@ -50,6 +50,8 @@ internal sealed partial class CelestialWindow : Window
     private bool _changingCities;
     private bool _closed;
     private bool _agendaOptionsOpen;
+    private bool _applyingCalendarMode;
+    private bool _savingCalendarMode;
     private bool _savingAgendaCity;
     private RenderRequestKey? _pendingRender;
     private RenderRequestKey? _displayedRender;
@@ -74,7 +76,7 @@ internal sealed partial class CelestialWindow : Window
         if (windowKey == WindowStateKeys.AstronomyAgenda)
         {
             AgendaViewMode.Visibility = Visibility.Visible;
-            AgendaViewMode.SelectedItem = MonthMode;
+            AgendaViewMode.SelectedItem = settings.AstronomyCalendarShowMonth ? MonthMode : TimelineMode;
             ApplyAgendaViewMode();
             MonthCalendar.MonthsChanged += MonthCalendar_MonthsChanged;
         }
@@ -145,20 +147,21 @@ internal sealed partial class CelestialWindow : Window
         Title = T(_windowKey switch
         {
             WindowStateKeys.LocalSky => "Celestial.Sky.Title",
-            WindowStateKeys.AstronomyAgenda => "Celestial.Agenda.Title",
+            WindowStateKeys.AstronomyAgenda => "Launcher.Calendar",
             _ => "Celestial.Map.Title"
         });
         TitleBarText.Text = Title.ToUpper(_strings.Culture);
         CitySelector.PlaceholderText = T("Celestial.SelectCity");
-        UiLocalization.SetAccessibleLabel(CitySelector, T(_windowKey == WindowStateKeys.CelestialMap ? "Celestial.Map.CenterCity" : "Celestial.Observer"));
+        var cityRole = T(_windowKey == WindowStateKeys.CelestialMap ? "Celestial.Map.CenterCity" : "Celestial.Observer");
+        CitySelector.Header = cityRole;
+        UiLocalization.SetAccessibleLabel(CitySelector, cityRole);
         BodiesScroll.Visibility = _windowKey == WindowStateKeys.LocalSky ? Visibility.Visible : Visibility.Collapsed;
         BodiesFrame.Visibility = BodiesScroll.Visibility;
         AboveHorizonText.Text = T("Celestial.Sky.AboveHorizon");
         UiLocalization.SetAccessibleLabel(PreviousBodiesButton, T("Celestial.Sky.PreviousBodies"));
         UiLocalization.SetAccessibleLabel(NextBodiesButton, T("Celestial.Sky.NextBodies"));
         var isLocalSky = _windowKey == WindowStateKeys.LocalSky;
-        PlanetsVisibilitySwitch.Visibility = isLocalSky ? Visibility.Visible : Visibility.Collapsed;
-        ConstellationsVisibilitySwitch.Visibility = isLocalSky ? Visibility.Visible : Visibility.Collapsed;
+        SkyLayerOptions.Visibility = isLocalSky ? Visibility.Visible : Visibility.Collapsed;
         PlanetsVisibilitySwitch.Header = T("Celestial.Sky.ShowPlanets");
         ConstellationsVisibilitySwitch.Header = T("Celestial.Sky.ShowConstellations");
         UiLocalization.SetAccessibleLabel(PlanetsVisibilitySwitch, T("Celestial.Sky.ShowPlanets"));
@@ -170,6 +173,7 @@ internal sealed partial class CelestialWindow : Window
         {
             MonthMode.Text = T("Calendar.Month.View");
             TimelineMode.Text = T("Calendar.Month.Timeline");
+            if (!_savingCalendarMode) ApplyCommittedCalendarMode();
             MonthCalendar.ApplyLanguage(_strings, EventTitle);
         }
         ZodiacNoteText.Text = T("Celestial.Zodiac.Note");
@@ -178,10 +182,6 @@ internal sealed partial class CelestialWindow : Window
 
     /// <summary>Mirrors the world's selected live or converted reference instant.</summary>
     internal void ApplySnapshot(WorldClockSnapshot snapshot, bool isLive) => _controller.ApplySnapshot(snapshot, isLive);
-
-    /// <summary>Applies the presentation explicitly selected from the launcher.</summary>
-    internal void SelectCalendarView(bool showMonth) =>
-        AgendaViewMode.SelectedItem = showMonth ? MonthMode : TimelineMode;
 
     /// <summary>Closes the window after the composition root saved its workspace.</summary>
     internal void CloseForShutdown() => _controller.CloseForShutdown();
@@ -193,6 +193,8 @@ internal sealed partial class CelestialWindow : Window
     private void RenderSnapshot(WorldClockSnapshot snapshot)
     {
         _reference = snapshot;
+        var mode = T(_controller.IsLive ? "Window.TimeLive" : "Window.TimeFixed");
+        ReferenceModeText.Text = $"{mode} · {snapshot.InstantUtc.UtcDateTime.ToString("g", _strings.Culture)} UTC";
         var selectedId = _windowKey == WindowStateKeys.AstronomyAgenda
             ? _agendaSettings.AstronomyAgendaCityId
             : CitySelector.SelectedValue as string;
@@ -421,8 +423,8 @@ internal sealed partial class CelestialWindow : Window
         RenderBodies(_skySnapshot);
     }
 
-    /// <summary>Switches between the monthly calendar and the continuous agenda.</summary>
-    private void AgendaViewMode_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    /// <summary>Switches between the monthly calendar and the agenda and saves the last selected view.</summary>
+    private async void AgendaViewMode_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
         if (_controller is null || _closed)
         {
@@ -430,6 +432,51 @@ internal sealed partial class CelestialWindow : Window
         }
         ApplyAgendaViewMode();
         RefreshProjection();
+        var showMonth = sender.SelectedItem == MonthMode;
+        if (_applyingCalendarMode || _savingCalendarMode || showMonth == _agendaSettings.AstronomyCalendarShowMonth) return;
+
+        _savingCalendarMode = true;
+        sender.IsEnabled = false;
+        try
+        {
+            var result = await _application.PatchSettingsAsync(new SettingsPatch(new Dictionary<string, string?>
+            {
+                ["astronomy.calendar.show_month"] = showMonth ? "true" : "false"
+            }), _lifetimeCancellation.Token);
+            if (_closed) return;
+            if (result.Succeeded && result.Value is { } settings)
+            {
+                _agendaSettings = settings;
+                SettingsSaved?.Invoke(settings);
+            }
+            else
+            {
+                ApplyCommittedCalendarMode();
+                ShowFailure(result.MessageKey);
+            }
+        }
+        catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            if (!_closed)
+            {
+                ApplyCommittedCalendarMode();
+                ShowFailure("Celestial.Unavailable", exception);
+            }
+        }
+        finally
+        {
+            _savingCalendarMode = false;
+            if (!_closed) sender.IsEnabled = true;
+        }
+    }
+
+    /// <summary>Applies the saved mode without writing back a programmatic selection.</summary>
+    private void ApplyCommittedCalendarMode()
+    {
+        _applyingCalendarMode = true;
+        try { AgendaViewMode.SelectedItem = _agendaSettings.AstronomyCalendarShowMonth ? MonthMode : TimelineMode; }
+        finally { _applyingCalendarMode = false; }
     }
 
     /// <summary>Keeps the observer selector and shared menu visible in both calendar presentations.</summary>
@@ -437,7 +484,6 @@ internal sealed partial class CelestialWindow : Window
     {
         var showMonth = AgendaViewMode.SelectedItem == MonthMode;
         MonthCalendar.Visibility = showMonth ? Visibility.Visible : Visibility.Collapsed;
-        Toolbar.ColumnDefinitions[4].Width = showMonth ? new GridLength(0) : new GridLength(3, GridUnitType.Star);
     }
 
     /// <summary>Accommodates the adjacent months and requests the selected interval.</summary>
@@ -1229,6 +1275,7 @@ internal sealed partial class CelestialWindow : Window
     {
         StatusText.Text = T(key);
         UiLocalization.SetAccessibleLabel(StatusText, StatusText.Text);
+        ToolTipService.SetToolTip(StatusText, StatusText.Text);
     }
 
     /// <summary>Adds provider coverage and the last successful refresh to the existing view status.</summary>
@@ -1244,6 +1291,7 @@ internal sealed partial class CelestialWindow : Window
         var freshness = retrievedUtc is { } retrieved ? $" ({retrieved.UtcDateTime:g} UTC)" : string.Empty;
         StatusText.Text += $"\n{provider} · {T(key)}{freshness}";
         UiLocalization.SetAccessibleLabel(StatusText, StatusText.Text);
+        ToolTipService.SetToolTip(StatusText, StatusText.Text);
     }
 
     /// <summary>Adapts content layout and caption hit testing to the new viewport size.</summary>

@@ -56,26 +56,31 @@ VBWR E -->
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <Grid x:Name="Toolbar" Grid.Row="2" ColumnSpacing="12">
+            <Grid x:Name="Toolbar" Grid.Row="2" ColumnSpacing="10" RowSpacing="4">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="2*" />
+                    <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="3*" />
                 </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
                 <ComboBox x:Name="CitySelector" DisplayMemberPath="CityName" SelectedValuePath="CityId"
                           MinWidth="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" VerticalAlignment="Center"
                           FontWeight="Light" SelectionChanged="CitySelector_SelectionChanged" />
-                <ToggleSwitch x:Name="PlanetsVisibilitySwitch" Grid.Column="1" Margin="4,0,0,0" VerticalAlignment="Center"
-                              IsOn="True" Toggled="SkyVisibilitySwitch_Toggled" />
-                <ToggleSwitch x:Name="ConstellationsVisibilitySwitch" Grid.Column="2" Margin="4,0,0,0" VerticalAlignment="Center"
-                              IsOn="True" Toggled="SkyVisibilitySwitch_Toggled" />
-                <Button x:Name="AgendaOptionsButton" Grid.Column="3" Width="38" Height="38"
+                <Button x:Name="AgendaOptionsButton" Grid.Column="1" Width="38" Height="38"
                         AutomationProperties.Name="Options and navigation" ToolTipService.ToolTip="Options and navigation">
                     <FontIcon Glyph="&#xE712;" FontSize="16" AutomationProperties.AccessibilityView="Raw" />
                 </Button>
-                <TextBlock x:Name="StatusText" Grid.Column="4" FontSize="12" FontWeight="Light"
+                <controls:ResponsiveWrapPanel x:Name="SkyLayerOptions" Grid.Row="1" Grid.ColumnSpan="2" HorizontalSpacing="10" VerticalSpacing="4">
+                    <ToggleSwitch x:Name="PlanetsVisibilitySwitch" MinWidth="0" OnContent="" OffContent=""
+                                  IsOn="True" Toggled="SkyVisibilitySwitch_Toggled" />
+                    <ToggleSwitch x:Name="ConstellationsVisibilitySwitch" MinWidth="0" OnContent="" OffContent=""
+                                  IsOn="True" Toggled="SkyVisibilitySwitch_Toggled" />
+                </controls:ResponsiveWrapPanel>
+                <TextBlock x:Name="ReferenceModeText" Grid.Row="2" Grid.ColumnSpan="2" FontSize="12" TextWrapping="Wrap"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock x:Name="StatusText" Grid.Row="3" Grid.ColumnSpan="2" FontSize="12" FontWeight="Light"
                            TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </Grid>

@@ -133,15 +133,21 @@ internal sealed class MicaDialogService
     }
 
     /// <summary>Collects the first home city with the reusable offline selector and the Windows time-zone suggestion.</summary>
-    internal async Task<bool> ShowWelcomeAsync(IHoldMyTimezoneApplication application, Window owner,
-        WorldClockCityCatalog catalog, LocalizationService strings)
+    internal Task<bool> ShowWelcomeAsync(IHoldMyTimezoneApplication application, Window owner,
+        WorldClockCityCatalog catalog, LocalizationService strings) =>
+        ShowHomeCityAsync(application, owner, catalog, strings, catalog.SuggestedCityId, welcome: true);
+
+    /// <summary>Uses the same offline city catalog for setup and subsequent home-city changes.</summary>
+    internal async Task<bool> ShowHomeCityAsync(IHoldMyTimezoneApplication application, Window owner,
+        WorldClockCityCatalog catalog, LocalizationService strings, string? selectedCityId, bool welcome = false)
     {
         return await RunModalSessionAsync(owner, false, async (ownerAppWindow, ownerHandle) =>
         {
             var dialog = new WorldClockCityPickerDialogWindow(application, catalog.Cities,
                 ((FrameworkElement)owner.Content).ActualTheme, strings, ownerAppWindow, ownerHandle, Notifications,
-                welcome: true, catalog.SuggestedCityId, catalog.WindowsTimeZoneName);
-            return await ShowDialogWindowAsync(dialog, dialog.WindowHandle, dialog.ShowAsync, dialog.DisposePlacement);
+                welcome, selectedCityId, catalog.WindowsTimeZoneName, chooseHomeCity: true);
+            return await ShowDialogWindowAsync(dialog, dialog.WindowHandle, dialog.ShowAsync, dialog.DisposePlacement,
+                modalOwner: ownerHandle);
         });
     }
 

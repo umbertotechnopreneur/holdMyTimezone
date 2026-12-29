@@ -239,8 +239,8 @@ public sealed partial class WorldClockWindow : Window
     private void UpdateHeaderLayout()
     {
         var narrowHeader = RootGrid.ActualWidth < 880d;
-        ReferenceInstantLabel.Text = T("WorldClock.ReferenceInstant");
-        ReferenceInstantLabel.Visibility = narrowHeader ? Visibility.Collapsed : Visibility.Visible;
+        ReferenceInstantLabel.Text = T(_session.IsLive ? "Window.TimeLive" : "Window.TimeFixed");
+        ReferenceInstantLabel.Visibility = narrowHeader && _session.IsLive ? Visibility.Collapsed : Visibility.Visible;
         ReferenceInstantText.FontSize = narrowHeader ? 12d : 13d;
     }
 
@@ -642,9 +642,10 @@ public sealed partial class WorldClockWindow : Window
                 _strings.Culture,
                 $"{T("WorldClock.Week")} {ISOWeek.GetWeekOfYear(referenceDate)} · {ISOWeek.GetYear(referenceDate)}");
             ReferenceInstantText.Text = referenceInstantText;
+            UpdateHeaderLayout();
             ReferenceWeekText.Text = referenceWeekText;
             Title = $"{T("WorldClock.Landmark")} · {referenceWeekText}";
-            var referenceInstantDescription = $"{referenceInstantText} · {referenceWeekText}";
+            var referenceInstantDescription = $"{ReferenceInstantLabel.Text} · {referenceInstantText} · {referenceWeekText}";
             AutomationProperties.SetName(
                 ReferenceInstantButton,
                 $"{T("WorldClock.ReferenceInstant")}: {referenceInstantDescription}");

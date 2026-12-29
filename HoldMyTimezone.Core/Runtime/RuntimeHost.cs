@@ -337,8 +337,9 @@ public sealed class RuntimeClient : IHoldMyTimezoneApplication
     /// <inheritdoc />
     public Task<OperationResult<int>> RevealOpenWindowsAsync(WindowRevealRequest request, CancellationToken cancellationToken) => SendAsync<int>(RuntimeOperation.WindowRevealOpenV1, request, cancellationToken);
     /// <inheritdoc />
-    public Task<OperationResult<WindowState>> SaveWindowStateAsync(string windowKey, long windowHandle, CancellationToken cancellationToken, bool? isOpen = null) =>
-        SendAsync<WindowState>(RuntimeOperation.WindowStateSave, new { windowKey, windowHandle, isOpen }, cancellationToken);
+    public Task<OperationResult<WindowState>> SaveWindowStateAsync(string windowKey, long windowHandle, CancellationToken cancellationToken,
+        bool? isOpen = null, bool userChangedPlacement = true) =>
+        SendAsync<WindowState>(RuntimeOperation.WindowStateSave, new { windowKey, windowHandle, isOpen, userChangedPlacement }, cancellationToken);
     /// <inheritdoc />
     public Task<OperationResult<bool>> SetWindowOpenStateAsync(string windowKey, bool isOpen, CancellationToken cancellationToken) => SendAsync<bool>(RuntimeOperation.WindowOpenStateSet, new { windowKey, isOpen }, cancellationToken);
     /// <inheritdoc />

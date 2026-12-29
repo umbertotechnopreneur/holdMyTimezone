@@ -15,7 +15,7 @@ public sealed record AppSettings(
     int WorldClockWindowOpacityPercent = 100,
     bool WorldClockWindowShowInTaskbar = true,
     IReadOnlyDictionary<string, bool>? WindowOpenStates = null,
-    bool AutoHideTitleBar = true,
+    bool AutoHideTitleBar = false,
     bool WorldMapWindowShowInTaskbar = true,
     bool LunarPhaseWindowShowInTaskbar = true,
     bool WindowSnappingEnabled = true,
@@ -48,4 +48,5 @@ public sealed record AppSettings(
     double PlannerColumnWidth = 0,
     bool WorldClockAutoGroupCities = false,
     bool PlannerEmptyCells = true,
-    bool PlannerCompactHeaders = false, int PlannerPalette = 0, double PlannerHomeColumnWidth = 0);
+    bool PlannerCompactHeaders = false, int PlannerPalette = 0, double PlannerHomeColumnWidth = 0,
+    bool AstronomyCalendarShowMonth = true);

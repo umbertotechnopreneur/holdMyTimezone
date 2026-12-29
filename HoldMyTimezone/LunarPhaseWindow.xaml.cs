@@ -102,12 +102,12 @@ internal sealed partial class LunarPhaseWindow : Window
         MoonContent.Margin = moonOnly ? new Thickness(8, captionInset, 8, 8)
             : compact ? new Thickness(8, captionInset, 8, 12) : new Thickness(20, captionInset, 20, 24);
         PhaseSummaryText.Visibility = moonOnly ? Visibility.Collapsed : Visibility.Visible;
-        ReferenceInstantText.Visibility = moonOnly ? Visibility.Collapsed : Visibility.Visible;
+        ReferenceInstantText.Visibility = moonOnly && _controller?.IsLive != false ? Visibility.Collapsed : Visibility.Visible;
         AutomationProperties.SetAccessibilityView(MoonPhaseControl, moonOnly ? AccessibilityView.Content : AccessibilityView.Raw);
         PhaseSummaryText.FontSize = compact ? 16d : 22d;
         PhaseSummaryText.TextWrapping = compact ? TextWrapping.NoWrap : TextWrapping.Wrap;
         ReferenceInstantText.FontSize = compact ? 10d : 12d;
-        ReferenceInstantText.TextWrapping = compact ? TextWrapping.NoWrap : TextWrapping.Wrap;
+        ReferenceInstantText.TextWrapping = TextWrapping.Wrap;
     }
 
     /// <summary>Updates the window's passive presentation from an application-provided snapshot.</summary>
@@ -118,7 +118,8 @@ internal sealed partial class LunarPhaseWindow : Window
         PhaseSummaryText.Text = _strings.Format(
             "WorldClock.MoonPhase.Summary", _strings.Translate(phase.LocalizationKey), phase.IlluminatedPercentage);
         AutomationProperties.SetName(PhaseSummaryText, PhaseSummaryText.Text);
-        ReferenceInstantText.Text = $"{snapshot.InstantUtc.ToString("g", _strings.Culture)} UTC";
+        var mode = _strings.Translate(_controller.IsLive ? "Window.TimeLive" : "Window.TimeFixed");
+        ReferenceInstantText.Text = $"{mode} · {snapshot.InstantUtc.ToString("g", _strings.Culture)} UTC";
         var label = $"{_strings.Translate("WorldClock.ReferenceInstant")}: {ReferenceInstantText.Text}";
         AutomationProperties.SetName(ReferenceInstantText, label);
         ToolTipService.SetToolTip(ReferenceInstantText, label);

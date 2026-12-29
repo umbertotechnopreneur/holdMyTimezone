@@ -23,4 +23,7 @@ public interface IWindowSnappingRegistration : IDisposable
 {
     /// <summary>Indicates that layout must retain the user's drag geometry instead of moving or resizing it into the work area.</summary>
     bool PreserveUserPosition { get; }
+
+    /// <summary>Counts completed native move or resize gestures that changed the window bounds.</summary>
+    int PlacementRevision { get; }
 }

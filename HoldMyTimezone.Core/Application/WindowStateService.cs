@@ -102,7 +102,7 @@ public sealed class WindowStateService
             WindowStateKeys.Licenses => new(720, 520),
             WindowStateKeys.Dialog => new(320, 196),
             WindowStateKeys.WorldClocks => new(480, 240),
-            WindowStateKeys.AvailabilityPlanner => new(900, 640),
+            WindowStateKeys.AvailabilityPlanner => new(560, 440),
             WindowStateKeys.WorldMap => new(192, 160),
             WindowStateKeys.LunarPhase => new(192, 192),
             WindowStateKeys.LocalSky => new(320, 320),
@@ -118,6 +118,7 @@ public sealed class WindowStateService
     {
         _ = GetMinimumSize(windowKey);
         var settings = _store.LoadSettings();
+        if (settings.WindowOpenStates?.TryGetValue(windowKey, out var previous) == true && previous == isOpen) return settings;
         var openStates = settings.WindowOpenStates is null
             ? new Dictionary<string, bool>(StringComparer.Ordinal)
             : new Dictionary<string, bool>(settings.WindowOpenStates, StringComparer.Ordinal);
@@ -161,7 +162,9 @@ public sealed class WindowStateService
         {
             Dpi = ReadWindowDpi(handle),
             MonitorWorkArea = monitor.WorkArea,
-            MonitorId = monitor.DeviceId
+            MonitorId = monitor.DeviceId,
+            Presentation = IsIconic(handle) ? WindowPresentation.Minimized
+                : IsZoomed(handle) ? WindowPresentation.Maximized : WindowPresentation.Restored
         };
         if (state.Width <= 0 || state.Height <= 0)
         {
@@ -172,10 +175,16 @@ public sealed class WindowStateService
     }
 
     /// <summary>Writes captured bounds and the final open state in one settings replacement.</summary>
-    internal AppSettings SaveCaptured(string windowKey, WindowState state, bool? isOpen)
+    internal AppSettings SaveCaptured(string windowKey, WindowState state, bool? isOpen, bool userChangedPlacement = true)
     {
         var settings = _store.LoadSettings();
-        var hasSameBounds = settings.WindowStates?.TryGetValue(windowKey, out var previous) == true && previous == state;
+        var previous = settings.WindowStates?.GetValueOrDefault(windowKey);
+        if (!userChangedPlacement && previous is not null && !MatchesMonitor(previous, state.MonitorId, state.MonitorDeviceName))
+        {
+            // The shell can move a window when docking or during automatic recovery. Only a user gesture adopts that monitor.
+            state = previous with { Presentation = state.Presentation };
+        }
+        var hasSameBounds = previous == state;
         var hasSameOpenState = isOpen is null ||
             (settings.WindowOpenStates?.TryGetValue(windowKey, out var previousOpen) == true && previousOpen == isOpen.Value);
         if (hasSameBounds && hasSameOpenState)
@@ -216,9 +225,7 @@ public sealed class WindowStateService
         var currentMonitor = GetMonitorForWindow(handle);
         var monitors = EnumerateMonitors();
         // Device identity takes precedence over DISPLAY1/2, whose numbering can change after docking.
-        var targetMonitor = (!string.IsNullOrWhiteSpace(savedState.MonitorId)
-            ? monitors.FirstOrDefault(candidate => string.Equals(candidate.DeviceId, savedState.MonitorId, StringComparison.OrdinalIgnoreCase))
-            : monitors.FirstOrDefault(candidate => candidate.DeviceName.Equals(savedState.MonitorDeviceName, StringComparison.OrdinalIgnoreCase)))
+        var targetMonitor = monitors.FirstOrDefault(candidate => MatchesMonitor(savedState, candidate.DeviceId, candidate.DeviceName))
             ?? monitors.FirstOrDefault(candidate => candidate.IsPrimary) ?? currentMonitor;
         var minimumSize = GetMinimumSize(windowKey);
         // Move to the target before querying effective HWND DPI. The final bounds replace native
@@ -242,6 +249,12 @@ public sealed class WindowStateService
     #endregion
 
     #region Implementation
+
+    /// <summary>Matches a saved display identity, using the GDI name for displays without an interface ID.</summary>
+    private static bool MatchesMonitor(WindowState saved, string? deviceId, string deviceName) =>
+        !string.IsNullOrWhiteSpace(saved.MonitorId)
+            ? string.Equals(saved.MonitorId, deviceId, StringComparison.OrdinalIgnoreCase)
+            : string.Equals(saved.MonitorDeviceName, deviceName, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Applies native bounds without activation or changes to window stacking.</summary>
     private static void ApplyBounds(IntPtr handle, WindowState state)
@@ -452,6 +465,14 @@ public sealed class WindowStateService
     /// <summary>Reads effective DPI for the supplied native window.</summary>
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr handle);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(IntPtr window);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsZoomed(IntPtr window);
 
     /// <summary>Reads display device identity from the native display catalog.</summary>
     [DllImport("user32.dll", EntryPoint = "EnumDisplayDevicesW", CharSet = CharSet.Unicode)]

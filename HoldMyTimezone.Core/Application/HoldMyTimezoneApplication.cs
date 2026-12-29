@@ -574,13 +574,14 @@ public sealed partial class HoldMyTimezoneApplication : IHoldMyTimezoneApplicati
     }
 
     /// <inheritdoc />
-    public Task<OperationResult<WindowState>> SaveWindowStateAsync(string windowKey, long windowHandle, CancellationToken cancellationToken, bool? isOpen = null)
+    public Task<OperationResult<WindowState>> SaveWindowStateAsync(string windowKey, long windowHandle, CancellationToken cancellationToken,
+        bool? isOpen = null, bool userChangedPlacement = true)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var state = _windowState.Capture(windowKey, windowHandle);
         return MutateAsync(() => Task.Run(() =>
         {
-            var settings = _windowState.SaveCaptured(windowKey, state, isOpen);
+            var settings = _windowState.SaveCaptured(windowKey, state, isOpen, userChangedPlacement);
             _settingsSnapshot.Replace(settings);
             return OperationResult<WindowState>.Success("window.state.saved", "WindowStateSaved", state);
         }, cancellationToken), cancellationToken);

@@ -36,7 +36,6 @@ public partial class App : Microsoft.UI.Xaml.Application
     private LunarPhaseWindow? _lunarPhaseWindow;
     private readonly Dictionary<string, CelestialWindow> _celestialWindows = new(StringComparer.Ordinal);
     private readonly HashSet<string> _celestialWindowsOpening = new(StringComparer.Ordinal);
-    private bool? _requestedCalendarMonthView;
     private RuntimeHost? _runtimeHost;
     private IHoldMyTimezoneApplication? _applicationFacade;
     private bool _worldClockWindowOpening;
@@ -140,6 +139,7 @@ public partial class App : Microsoft.UI.Xaml.Application
             _window = new MainWindow(application, options, settings, _dialogs, tray,
                 Path.Combine(AppContext.BaseDirectory, "Assets", "HoldMyTimezoneIcon.ico"), WindowPlacementService.GetOpenPeerWindowHandles);
             _window.SettingsApplied += ApplyCommittedSettings;
+            _window.HomeCityChanged += SettingsSaved;
             _window.WeatherConfigurationChanged += RefreshWeatherWindows;
             _window.ViewRequested += destination => OpenWorkspaceView(destination, _window);
             _window.ExitRequested += MainWindow_ExitRequested;
@@ -220,8 +220,7 @@ public partial class App : Microsoft.UI.Xaml.Application
                 }
                 else if (key is not (WindowStateKeys.Main or WindowStateKeys.Licenses))
                 {
-                    await RouteWorkspaceViewAsync(WindowViewCatalog.Get(key) with { CalendarMode = CalendarViewMode.Default },
-                        launcher, activate: false);
+                    await RouteWorkspaceViewAsync(WindowViewCatalog.Get(key), launcher, activate: false);
                 }
             }
         }
@@ -394,16 +393,8 @@ public partial class App : Microsoft.UI.Xaml.Application
 
 
     /// <summary>Shows a restored widget without taking foreground focus from the launcher.</summary>
-    private static void PresentWorkspaceWindow(Window window, bool activate)
-    {
-        if (activate)
-        {
-            window.Activate();
-            return;
-        }
-
-        window.AppWindow.Show(activateWindow: false);
-    }
+    private static void PresentWorkspaceWindow(Window window, bool activate) =>
+        WindowPlacementService.ShowWorkspaceWindow(window, activate);
 
     /// <summary>Creates or activates the clock window while coordinating its opening state.</summary>
     private async Task ShowWorldClockWindowAsync(IHoldMyTimezoneApplication application, bool activate = true, Window? owner = null)
@@ -619,6 +610,7 @@ public partial class App : Microsoft.UI.Xaml.Application
             () => WindowAppearanceSettings.Get(_committedSettings, windowKey),
             (previous, appearance) => SetWindowAppearanceAsync(window, windowKey, previous, appearance),
             () => _window?.ShowApplicationSettings(),
+            () => WindowPlacementService.RememberPlacementAsync(window),
             async () => await WindowPlacementService.RequestCloseAsync(window));
         window.Content.ContextFlyout = menu;
         switch (window)
@@ -676,11 +668,6 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     private Task RouteWorkspaceViewAsync(WindowViewDefinition destination, Window? owner, bool activate)
     {
-        if (destination.CalendarMode != CalendarViewMode.Default)
-        {
-            _requestedCalendarMonthView = destination.CalendarMode == CalendarViewMode.Month;
-        }
-
         return destination.WindowKey switch
         {
             WindowStateKeys.WorldClocks => ShowWorldClockWindowAsync(StartOrConnectRuntime(), activate, owner),
@@ -983,7 +970,6 @@ public partial class App : Microsoft.UI.Xaml.Application
         {
             if (_celestialWindows.TryGetValue(key, out var existing))
             {
-                SelectRequestedCalendarView(existing);
                 if (activate)
                 {
                     WindowPlacementService.ActivateExisting(existing);
@@ -1002,7 +988,6 @@ public partial class App : Microsoft.UI.Xaml.Application
                 throw new InvalidOperationException($"Celestial window settings are unavailable ({settings.Code}).");
             }
             created = new CelestialWindow(application, _dialogs, settings.Value, key);
-            SelectRequestedCalendarView(created);
             created.SettingsSaved += SettingsSaved;
             AttachAstronomyContextMenu(created, key);
 
@@ -1045,18 +1030,6 @@ public partial class App : Microsoft.UI.Xaml.Application
         finally
         {
             _celestialWindowsOpening.Remove(key);
-            if (key == WindowStateKeys.AstronomyAgenda)
-            {
-                _requestedCalendarMonthView = null;
-            }
-        }
-
-        void SelectRequestedCalendarView(CelestialWindow window)
-        {
-            if (key == WindowStateKeys.AstronomyAgenda && _requestedCalendarMonthView is { } showMonth)
-            {
-                window.SelectCalendarView(showMonth);
-            }
         }
     }
 

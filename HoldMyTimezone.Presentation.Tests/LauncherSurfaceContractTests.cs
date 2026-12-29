@@ -14,11 +14,11 @@ public sealed class LauncherSurfaceContractTests
 
     /// <summary>The launcher exposes every retained desktop tool through a stable selector.</summary>
     [Fact]
-    public void Launcher_HasTheEightDesktopDestinations()
+    public void Launcher_HasTheSevenDesktopDestinations()
     {
         var document = XDocument.Load(RepositoryFile("HoldMyTimezone/MainWindow.xaml"));
         var identifiers = document.Descendants().Attributes("AutomationProperties.AutomationId").Select(item => item.Value).ToArray();
-        foreach (var key in new[] { "Clocks", "Planner", "Calendar", "Agenda", "Sky", "Moon", "Map", "Globe" })
+        foreach (var key in new[] { "Clocks", "Planner", "Calendar", "Sky", "Moon", "Map", "Globe" })
         {
             Assert.Contains("Launcher." + key, identifiers);
         }
@@ -33,7 +33,6 @@ public sealed class LauncherSurfaceContractTests
     [InlineData("Planner", "world-timesheet-v1.png")]
     [InlineData("Map", "day-night-v1.png")]
     [InlineData("Calendar", "monthly-calendar-v1.png")]
-    [InlineData("Agenda", "calendar-v1.png")]
     [InlineData("Sky", "local-sky-v1.png")]
     [InlineData("Globe", "globe-v1.png")]
     [InlineData("Moon", "moon-v1.png")]

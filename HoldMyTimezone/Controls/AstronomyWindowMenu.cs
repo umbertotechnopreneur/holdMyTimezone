@@ -55,6 +55,7 @@ internal static class AstronomyWindowMenu
     /// <param name="getAppearance">Reads the owning window's committed preferences.</param>
     /// <param name="setAppearance">Persists and publishes requested preferences through the application.</param>
     /// <param name="showAppSettings">Reveals shared application settings.</param>
+    /// <param name="rememberPlacement">Adopts the current monitor and rectangle for the owning widget.</param>
     /// <param name="closeWindow">Closes only the owning window when supplied.</param>
     /// <returns>The localized widget menu, which can also host view-specific commands.</returns>
     internal static MenuFlyout Create(
@@ -65,6 +66,7 @@ internal static class AstronomyWindowMenu
         Func<WindowAppearance> getAppearance,
         Func<WindowAppearance, WindowAppearance, Task<bool>> setAppearance,
         Action showAppSettings,
+        Func<Task> rememberPlacement,
         Action? closeWindow = null)
     {
         ArgumentNullException.ThrowIfNull(getStrings);
@@ -74,6 +76,7 @@ internal static class AstronomyWindowMenu
         ArgumentNullException.ThrowIfNull(getAppearance);
         ArgumentNullException.ThrowIfNull(setAppearance);
         ArgumentNullException.ThrowIfNull(showAppSettings);
+        ArgumentNullException.ThrowIfNull(rememberPlacement);
 
         var menu = CreateMenu();
         menu.Items.Add(Command("Tray.ShowMainWindow", "\uE80F", showMainWindow));
@@ -101,6 +104,7 @@ internal static class AstronomyWindowMenu
         options.Items.Add(taskbar);
         options.Items.Add(topmost);
         options.Items.Add(opacity);
+        options.Items.Add(Command("Window.RememberPlacement", "\uE74E", async () => await rememberPlacement()));
         menu.Items.Add(options);
         menu.Items.Add(Command("Window.AppSettings", "\uE713", showAppSettings));
 
@@ -169,7 +173,7 @@ internal static class AstronomyWindowMenu
 
     private static void AddViews(IList<MenuFlyoutItemBase> items, Action<WindowViewDefinition> openWindow, string? currentWindowKey)
     {
-        foreach (var view in WindowViewCatalog.All.Where(view => view.WindowKey != currentWindowKey || view.CalendarMode != CalendarViewMode.Default))
+        foreach (var view in WindowViewCatalog.All.Where(view => view.WindowKey != currentWindowKey))
         {
             items.Add(Command(view.LabelKey, view.Glyph, () => openWindow(view)));
         }

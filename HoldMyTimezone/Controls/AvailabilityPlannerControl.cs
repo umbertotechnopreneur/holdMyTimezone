@@ -45,8 +45,15 @@ public sealed class AvailabilityPlannerControl : UserControl
     private readonly ToggleMenuFlyoutItem _expandGroups = new();
     private AvailabilityPlannerSnapshot? _sourceSnapshot;
     private readonly TextBlock _weatherStatus = new() { FontSize = 13, TextWrapping = TextWrapping.Wrap };
-    private readonly TextBlock _selection = new() { FontSize = 13, IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _selection = new()
+    {
+        FontSize = 13,
+        IsTextSelectionEnabled = true,
+        TextWrapping = TextWrapping.Wrap,
+        TextTrimming = TextTrimming.CharacterEllipsis
+    };
     private readonly TextBlock _legend = new() { FontSize = 13, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _referenceMode = new() { FontSize = 13, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _moonText = new() { FontSize = 14, TextWrapping = TextWrapping.Wrap, MaxWidth = 230 };
     private readonly CelestialPhaseControl _moon = new() { Width = 52, Height = 52, IsDaylight = false };
     private readonly AvailabilityTimelineGrid _timeline = new();
@@ -59,6 +66,7 @@ public sealed class AvailabilityPlannerControl : UserControl
     private DayOfWeek _firstDay = DayOfWeek.Monday;
     private bool _emptyCells = true;
     private bool _compactHeaders;
+    private bool _live = true;
     private int _palette;
 
     /// <summary>Requests persistence of the availability color palette.</summary>
@@ -173,6 +181,13 @@ public sealed class AvailabilityPlannerControl : UserControl
     /// <summary>Gets the active reference day for a personal exception editor.</summary>
     public DateOnly? SelectedDate => _snapshot is null ? null : DateOnly.FromDateTime(_snapshot.ReferenceLocalTime.DateTime);
 
+    /// <summary>Labels the committed timetable as live or anchored to a fixed instant.</summary>
+    public void SetReferenceMode(bool live)
+    {
+        _live = live;
+        _referenceMode.Text = _strings.Translate(live ? "Window.TimeLive" : "Window.TimeFixed");
+    }
+
     /// <summary>Creates a passive toolbar, lunar summary and availability timeline.</summary>
     public AvailabilityPlannerControl()
     {
@@ -189,6 +204,19 @@ public sealed class AvailabilityPlannerControl : UserControl
         var moonPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 270 };
         _moonText.MaxWidth = 200;
         moonPanel.Children.Add(_moon); moonPanel.Children.Add(_moonText); _toolbar.Children.Add(moonPanel);
+        var compactMoon = new Button
+        {
+            Content = new FontIcon { FontFamily = new FontFamily("Segoe Fluent Icons"), Glyph = "\uE708" },
+            Width = 36,
+            Height = 36,
+            Visibility = Visibility.Collapsed
+        };
+        var compactMoonText = new TextBlock { TextWrapping = TextWrapping.Wrap, MaxWidth = 220 };
+        compactMoon.SetBinding(AutomationProperties.NameProperty, new Microsoft.UI.Xaml.Data.Binding { Source = _moonText, Path = new PropertyPath("Text") });
+        compactMoonText.SetBinding(TextBlock.TextProperty, new Microsoft.UI.Xaml.Data.Binding { Source = _moonText, Path = new PropertyPath("Text") });
+        compactMoon.SetBinding(ToolTipService.ToolTipProperty, new Microsoft.UI.Xaml.Data.Binding { Source = _moonText, Path = new PropertyPath("Text") });
+        compactMoon.Flyout = new Flyout { Content = compactMoonText };
+        _toolbar.Children.Add(compactMoon);
         var commands = new Grid { ColumnSpacing = 12, RowSpacing = 10 };
         commands.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         commands.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -203,16 +231,23 @@ public sealed class AvailabilityPlannerControl : UserControl
         commands.Children.Add(headerActions);
         var days = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         days.Children.Add(_previousDay); days.Children.Add(_dayLabel); days.Children.Add(_nextDay);
-        var lowerBar = new Grid { ColumnSpacing = 8 };
-        lowerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        lowerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        lowerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        Grid.SetColumn(days, 1); lowerBar.Children.Add(days);
-        Grid.SetColumn(_legend, 2); lowerBar.Children.Add(_legend);
+        var lowerBar = new ResponsiveWrapPanel { HorizontalSpacing = 12, VerticalSpacing = 4 };
+        lowerBar.Children.Add(days);
+        lowerBar.Children.Add(_referenceMode);
+        lowerBar.Children.Add(_legend);
         Grid.SetRow(lowerBar, 1); Grid.SetColumnSpan(lowerBar, 2); commands.Children.Add(lowerBar);
         _legend.VerticalAlignment = VerticalAlignment.Center;
-        _legend.HorizontalAlignment = HorizontalAlignment.Right;
-        _legend.TextAlignment = TextAlignment.Right;
+        SizeChanged += (_, args) =>
+        {
+            var narrow = args.NewSize.Width < 740;
+            _cities.Width = narrow ? 146 : 190;
+            _date.Width = narrow ? 150 : 170;
+            _toolbar.HorizontalSpacing = narrow ? 6 : 12;
+            _toolbar.VerticalSpacing = narrow ? 4 : 12;
+            _selection.MaxLines = narrow ? 2 : 4;
+            moonPanel.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+            compactMoon.Visibility = narrow ? Visibility.Visible : Visibility.Collapsed;
+        };
 
         _hours.Items.Add(_hours16); _hours.Items.Add(_hours24);
         _step.Items.Add(_step15); _step.Items.Add(_step30); _step.Items.Add(_step60);
@@ -333,6 +368,7 @@ public sealed class AvailabilityPlannerControl : UserControl
         _findMeetings.Text = strings.Translate("Planner.FindMeetings");
         _expandGroups.Text = strings.Translate("Planner.ExpandGroups");
         _nowLabel.Text = strings.Translate("Planner.NowLabel");
+        SetReferenceMode(_live);
         _weatherSetup.Inlines.Clear();
         _weatherSetup.Inlines.Add(new Run { Text = strings.Translate("Planner.ConfigureWeather") });
         Label(_cities, "Planner.City", "WorldClock.ReferenceCity");

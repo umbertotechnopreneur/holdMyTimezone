@@ -67,12 +67,14 @@
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                         <StackPanel Spacing="3" VerticalAlignment="Center">
-                            <TextBlock Tag="WorldClock.ReferenceCity" Text="Reference city"
+                            <TextBlock x:Name="HomeCityLabel" Text="Home city"
                                        Style="{StaticResource CaptionTextBlockStyle}"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                             <TextBlock x:Name="HomeCityNameText" FontSize="26" FontWeight="SemiBold" TextWrapping="Wrap" />
                             <TextBlock x:Name="HomeCityPositionText" Style="{StaticResource CaptionTextBlockStyle}"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                            <HyperlinkButton x:Name="ChangeHomeCityButton" Tag="Launcher.ChangeHomeCity" Content="Change home city"
+                                             Click="ChangeHomeCity_Click" Padding="0,4" />
                         </StackPanel>
                         <Image x:Name="HomeCityImage" Grid.Column="1" Width="140" Height="76"
                                VerticalAlignment="Center" Stretch="Uniform" Visibility="Collapsed"
@@ -114,7 +116,7 @@
                                 <Rectangle.Fill><controls:LauncherArtworkBrush Source="ms-appx:///Assets/Launcher/world-timesheet-v1.png" /></Rectangle.Fill>
                             </Rectangle>
                             <TextBlock Grid.Column="1" VerticalAlignment="Center" FontWeight="SemiBold"
-                                       TextWrapping="Wrap" Tag="Planner.Title" Text="World Timesheet" />
+                                       TextWrapping="Wrap" Tag="Planner.Title" Text="Availability" />
                         </Grid>
                     </Button>
 
@@ -163,22 +165,7 @@
                         </Grid>
                     </Button>
 
-                    <Button x:Name="AgendaButton" Grid.Row="2" Grid.Column="1"
-                            Tag="Launcher.Agenda" AutomationProperties.AutomationId="Launcher.Agenda"
-                            Style="{StaticResource LauncherTileStyle}" Click="Agenda_Click"
-                            PointerEntered="LauncherTile_PointerEntered" PointerExited="LauncherTile_PointerExited"
-                            PointerCanceled="LauncherTile_PointerExited">
-                        <Grid ColumnSpacing="10">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                            <Rectangle Style="{StaticResource LauncherTileArtStyle}">
-                                <Rectangle.Fill><controls:LauncherArtworkBrush Source="ms-appx:///Assets/Launcher/calendar-v1.png" /></Rectangle.Fill>
-                            </Rectangle>
-                            <TextBlock Grid.Column="1" VerticalAlignment="Center" FontWeight="SemiBold"
-                                       TextWrapping="Wrap" Tag="Launcher.Agenda" Text="Astronomy agenda" />
-                        </Grid>
-                    </Button>
-
-                    <Button x:Name="SkyButton" Grid.Row="3" Grid.Column="0"
+                    <Button x:Name="SkyButton" Grid.Row="2" Grid.Column="1"
                             Tag="Launcher.Sky" AutomationProperties.AutomationId="Launcher.Sky"
                             Style="{StaticResource LauncherTileStyle}" Click="Sky_Click"
                             PointerEntered="LauncherTile_PointerEntered" PointerExited="LauncherTile_PointerExited"
@@ -193,7 +180,7 @@
                         </Grid>
                     </Button>
 
-                    <Button x:Name="MoonButton" Grid.Row="3" Grid.Column="1"
+                    <Button x:Name="MoonButton" Grid.Row="3" Grid.Column="0"
                             Tag="Launcher.Moon" AutomationProperties.AutomationId="Launcher.Moon"
                             Style="{StaticResource LauncherTileStyle}" Click="Moon_Click"
                             PointerEntered="LauncherTile_PointerEntered" PointerExited="LauncherTile_PointerExited"
@@ -207,7 +194,7 @@
                                        TextWrapping="Wrap" Tag="Launcher.Moon" Text="Moon" />
                         </Grid>
                     </Button>
-                    <Button x:Name="ShowAllButton" Grid.Row="4" Grid.ColumnSpan="2" Tag="Tray.ShowAllWindows"
+                    <Button x:Name="ShowAllButton" Grid.Row="3" Grid.Column="1" Tag="Tray.ShowAllWindows"
                             AutomationProperties.AutomationId="Launcher.ShowAll" Style="{StaticResource LauncherTileStyle}"
                             Click="ShowAll_Click">
                         <Grid ColumnSpacing="10">
@@ -215,7 +202,7 @@
                             <FontIcon Width="40" Glyph="&#xE8A7;" FontSize="16" FontFamily="Segoe Fluent Icons"
                                       AutomationProperties.AccessibilityView="Raw" />
                             <TextBlock Grid.Column="1" VerticalAlignment="Center" FontWeight="SemiBold"
-                                       Tag="Tray.ShowAllWindows" Text="Show all windows" TextWrapping="Wrap" />
+                                       Tag="Tray.ShowAllWindows" Text="Bring open windows forward" TextWrapping="Wrap" />
                         </Grid>
                     </Button>
                 </Grid>
@@ -238,6 +225,8 @@
                             <StackPanel x:Name="SnappingCard" Grid.Column="1" Spacing="6">
                                 <ToggleSwitch x:Name="SnappingToggle" Tag="Launcher.Snapping" AutomationProperties.AutomationId="Launcher.Snapping" Toggled="Preference_Toggled" />
                                 <TextBlock Tag="Launcher.SnappingDescription" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <Button x:Name="RememberPlacementButton" Tag="Window.RememberPlacement" Content="Remember current position"
+                                        Click="RememberPlacement_Click" />
                             </StackPanel>
                             <StackPanel x:Name="TitleBarCard" Grid.Row="1" Spacing="6">
                                 <ToggleSwitch x:Name="TitleBarToggle" Tag="Launcher.AutoHide" AutomationProperties.AutomationId="Launcher.AutoHide" Toggled="Preference_Toggled" />

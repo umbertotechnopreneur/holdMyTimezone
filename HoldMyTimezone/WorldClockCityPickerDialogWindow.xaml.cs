@@ -33,12 +33,12 @@ internal sealed partial class WorldClockCityPickerDialogWindow : Window
 {
     #region Fields
 
-    private const int WelcomeWidth = 440;
-    private const int WelcomeHeight = 324;
+    private const int PickerWidth = 560;
+    private const int PickerHeight = 580;
     private const int LogicalScreenMargin = 24;
     private readonly TaskCompletionSource<bool> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly IHoldMyTimezoneApplication _application;
-    private readonly bool _welcome;
+    private readonly bool _chooseHomeCity;
     private readonly ToastNotificationService _notifications;
     private readonly LocalizationService _strings;
     private readonly AppWindow _appWindow;
@@ -74,16 +74,17 @@ internal sealed partial class WorldClockCityPickerDialogWindow : Window
         ToastNotificationService notifications,
         bool welcome = false,
         string? suggestedCityId = null,
-        string? windowsTimeZoneName = null)
+        string? windowsTimeZoneName = null,
+        bool chooseHomeCity = false)
     {
         _application = application ?? throw new ArgumentNullException(nameof(application));
         ArgumentNullException.ThrowIfNull(cities);
         _strings = strings ?? throw new ArgumentNullException(nameof(strings));
         ArgumentNullException.ThrowIfNull(ownerAppWindow);
         _notifications = notifications ?? throw new ArgumentNullException(nameof(notifications));
-        _welcome = welcome;
+        _chooseHomeCity = welcome || chooseHomeCity;
         InitializeComponent();
-        Title = _strings.Translate(welcome ? "Welcome.Title" : "WorldClock.PickerTitle");
+        Title = _strings.Translate(welcome ? "Welcome.Title" : _chooseHomeCity ? "Launcher.ChangeHomeCity" : "WorldClock.PickerTitle");
         RootGrid.RequestedTheme = theme;
         RootGrid.Language = _strings.Language;
         _windowHandle = WinRT.Interop.WindowNative.GetWindowHandle(this);
@@ -103,8 +104,8 @@ internal sealed partial class WorldClockCityPickerDialogWindow : Window
             this,
             _appWindow,
             welcome ? WindowStateKeys.Dialog : WindowStateKeys.WorldClockCityPicker,
-            welcome ? WelcomeWidth : 560,
-            welcome ? WelcomeHeight : 520,
+            PickerWidth,
+            PickerHeight,
             LogicalScreenMargin,
             ownerAppWindow.Id,
             deferNativeClose: false);
@@ -120,28 +121,23 @@ internal sealed partial class WorldClockCityPickerDialogWindow : Window
         DialogTitleText.Text = Title;
         CancelButton.Content = _strings.Translate("Dialog.Cancel");
         AddAnotherButton.Content = _strings.Translate("WorldClock.AddAnother");
-        AddButton.Content = _strings.Translate(welcome ? "Welcome.Continue" : "WorldClock.Add");
+        AddButton.Content = _strings.Translate(welcome ? "Welcome.Continue" : _chooseHomeCity ? "Dialog.Save" : "WorldClock.Add");
         if (welcome)
         {
             WelcomeMessageText.Text = _strings.Translate("Welcome.Message");
             WelcomeMessageText.Visibility = Visibility.Visible;
             SuggestionText.Text = suggestedCityId is not null && windowsTimeZoneName is not null
                 ? _strings.Format("Welcome.Suggestion", windowsTimeZoneName) : _strings.Translate("Welcome.Manual");
-            SuggestionScroll.Visibility = Visibility.Visible;
-            CancelButton.Visibility = Visibility.Collapsed;
-            AddAnotherButton.Visibility = Visibility.Collapsed;
+            SuggestionText.Visibility = Visibility.Visible;
         }
-        else
-        {
-            CityPicker.UseInlineList();
-            Grid.SetRowSpan(CityPicker, 2);
-        }
+        if (_chooseHomeCity) AddAnotherButton.Visibility = Visibility.Collapsed;
         AutomationProperties.SetName(RootGrid, Title);
         AutomationProperties.SetName(DialogTitleText, Title);
         AutomationProperties.SetName(CancelButton, _strings.Translate("Dialog.Cancel"));
         AutomationProperties.SetName(AddAnotherButton, _strings.Translate("WorldClock.AddAnother"));
         AutomationProperties.SetName(AddButton, (string)AddButton.Content);
         CityPicker.ApplyCities(cities, strings, suggestedCityId);
+        CityPicker.ConfirmRequested += AddButton_Click;
         _appWindow.Closing += AppWindow_Closing;
         Closed += WorldClockCityPickerDialogWindow_Closed;
     }
@@ -155,7 +151,7 @@ internal sealed partial class WorldClockCityPickerDialogWindow : Window
     /// <summary>Shows the city picker and awaits its modal completion.</summary>
     internal Task<bool> ShowAsync()
     {
-        if (_welcome)
+        if (_chooseHomeCity)
         {
             // Size and center over the launcher before the native window becomes visible.
             _placement.ApplyDefaultSize(RootGrid);
@@ -188,10 +184,10 @@ internal sealed partial class WorldClockCityPickerDialogWindow : Window
     {
         try
         {
-            if (!_welcome)
+            if (!_chooseHomeCity)
             {
                 _placement.ApplyDefaultSize(RootGrid);
-                await _placement.RestoreAsync(RootGrid, _lifetimeCancellation.Token);
+                await _placement.RestoreAndCenterOnOwnerAsync(RootGrid, _lifetimeCancellation.Token);
             }
             if (!IsClosing)
             {
@@ -201,6 +197,14 @@ internal sealed partial class WorldClockCityPickerDialogWindow : Window
         catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested)
         {
             // Closing the owner cancels placement restoration; do not touch the detached controls.
+        }
+        catch (Exception exception)
+        {
+            if (!IsClosing)
+            {
+                ApplicationErrorService.Record(exception, "CityPickerPlacement");
+                _notifications.ShowError(PickerNotificationBanner, Title, ResultMessage("WorldClock.PlacementFailed"));
+            }
         }
     }
 
@@ -249,6 +253,7 @@ internal sealed partial class WorldClockCityPickerDialogWindow : Window
         _lifetimeCancellation.Cancel();
         _appWindow.Closing -= AppWindow_Closing;
         Closed -= WorldClockCityPickerDialogWindow_Closed;
+        CityPicker.ConfirmRequested -= AddButton_Click;
         _titleBar.Dispose();
         _completion.TrySetResult(_addedCity);
         _lifetimeCancellation.Dispose();
@@ -270,7 +275,7 @@ internal sealed partial class WorldClockCityPickerDialogWindow : Window
         try
         {
             // User dismissal is disabled while a mutation is pending; shutdown cancels its lifetime.
-            if (_welcome)
+            if (_chooseHomeCity)
             {
                 var saved = await _application.PatchSettingsAsync(new SettingsPatch(new Dictionary<string, string?>
                 {

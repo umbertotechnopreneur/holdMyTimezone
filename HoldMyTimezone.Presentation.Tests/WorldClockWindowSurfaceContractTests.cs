@@ -800,18 +800,9 @@ public sealed class WorldClockWindowSurfaceContractTests
         var source = File.ReadAllText(RepositoryFile("HoldMyTimezone", "WorldClockCityPickerDialogWindow.xaml.cs"));
         var selector = XDocument.Load(RepositoryFile("HoldMyTimezone", "Controls", "CityPickerControl.xaml"));
         var selectorSource = File.ReadAllText(RepositoryFile("HoldMyTimezone", "Controls", "CityPickerControl.xaml.cs"));
-        var comboBox = selector.Descendants().Single(element => HasName(element, "CityComboBox"));
-
-        Assert.Equal("ComboBox", comboBox.Name.LocalName);
-        Assert.Equal("DisplayName", comboBox.Attribute("DisplayMemberPath")?.Value);
-        Assert.Equal("True", comboBox.Attribute("IsTextSearchEnabled")?.Value);
-        Assert.Equal("CityComboBox_SelectionChanged", comboBox.Attribute("SelectionChanged")?.Value);
-        Assert.Contains("CityComboBox.ItemsSource = _options;", selectorSource, StringComparison.Ordinal);
         Assert.Contains(selector.Descendants(), element => HasName(element, "CitySearchBox") && element.Name.LocalName == "TextBox");
         Assert.Contains(selector.Descendants(), element => HasName(element, "CityList") && element.Name.LocalName == "ListView");
         Assert.Contains("CityList.ItemsSource = results;", selectorSource, StringComparison.Ordinal);
-        Assert.Contains("CityPicker.UseInlineList();", source, StringComparison.Ordinal);
-        Assert.Contains("Grid.SetRowSpan(CityPicker, 2);", source, StringComparison.Ordinal);
         Assert.Contains(picker.Descendants(), element => element.Name.LocalName == "CityPickerControl" && HasName(element, "CityPicker"));
         Assert.Contains("CityPicker.ApplyCities(cities, strings, suggestedCityId);", source, StringComparison.Ordinal);
         Assert.Contains(picker.Descendants(), element => HasName(element, "AddAnotherButton") && element.Attribute("Click")?.Value == "AddAnotherButton_Click");

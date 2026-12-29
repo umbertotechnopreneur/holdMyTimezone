@@ -44,10 +44,13 @@ internal sealed class WindowPlacementService : IDisposable
     /// <summary>Signals that the system clock changed or the computer resumed.</summary>
     internal static event Action? SystemClockChanged;
 
+    /// <summary>Signals changes to the visible or minimized workspace inventory.</summary>
+    internal static event Action? WorkspaceWindowsChanged;
+
     /// <summary>Returns the shell state of a tracked window without changing its activation.</summary>
     internal static OverlappedPresenterState? GetWindowState(string key) =>
         ActivePlacements.FirstOrDefault(placement => !placement._disposed && !placement._closeSaveStarted &&
-            placement._windowKey == key)?._appWindow.Presenter is OverlappedPresenter presenter ? presenter.State : null;
+            placement._windowKey == key && placement._appWindow.IsVisible)?._appWindow.Presenter is OverlappedPresenter presenter ? presenter.State : null;
     private static bool s_preservingWorkspace;
     private static Task? s_shutdownPreparation;
     private const uint WmGetMinMaxInfo = 0x0024;
@@ -84,6 +87,10 @@ internal sealed class WindowPlacementService : IDisposable
     private bool _shutdownPrepared;
     private bool _failureNotificationPending;
     private bool? _showInTaskbar;
+    private bool _restoreInBackground;
+    private bool _maximizeOnActivation;
+    private int _savedPlacementRevision;
+    private OverlappedPresenterState? _inventoryState;
 
     #endregion
 
@@ -142,9 +149,18 @@ internal sealed class WindowPlacementService : IDisposable
     {
         if (window.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
         {
-            presenter.Restore();
+            presenter.Restore(false);
         }
         window.Activate();
+    }
+
+    /// <summary>Shows a workspace surface and records whether it may restore its minimized presentation.</summary>
+    internal static void ShowWorkspaceWindow(Window window, bool activate)
+    {
+        var placement = ActivePlacements.FirstOrDefault(placement => ReferenceEquals(placement._window, window));
+        if (placement is not null) placement._restoreInBackground = !activate;
+        if (activate) ActivateExisting(window);
+        else window.AppWindow.Show(activateWindow: false);
     }
 
     #endregion
@@ -274,6 +290,12 @@ internal sealed class WindowPlacementService : IDisposable
             return;
         }
 
+        _restoreInBackground = false;
+        if (_maximizeOnActivation && _appWindow.Presenter is OverlappedPresenter { IsMaximizable: true } presenter)
+        {
+            _maximizeOnActivation = false;
+            presenter.Maximize();
+        }
         ApplyTaskbarVisibility();
     }
 
@@ -284,13 +306,25 @@ internal sealed class WindowPlacementService : IDisposable
         {
             ApplyTaskbarVisibility();
         }
+        UpdateInventory();
         QueueDpiRefresh();
         if (_placementReady && !_disposed && !_closeSaveStarted && !s_preservingWorkspace
-            && (args.DidPositionChange || args.DidSizeChange || args.DidVisibilityChange))
+            && (args.DidPositionChange || args.DidSizeChange || args.DidVisibilityChange || args.DidPresenterChange))
         {
             _saveTimer.Stop();
             _saveTimer.Start();
         }
+    }
+
+    /// <summary>Publishes shell state only when it differs from the last displayed inventory.</summary>
+    private void UpdateInventory(bool includePlacementReady = false)
+    {
+        if (_windowKey == WindowStateKeys.Main || !WorkspaceWindowState.IsRestorable(_windowKey)) return;
+        OverlappedPresenterState? state = !_disposed && !_closeSaveStarted && _appWindow.IsVisible
+            && _appWindow.Presenter is OverlappedPresenter presenter ? presenter.State : null;
+        if (state == _inventoryState && !includePlacementReady) return;
+        _inventoryState = state;
+        WorkspaceWindowsChanged?.Invoke();
     }
 
     /// <summary>Flushes debounced window geometry after movement settles.</summary>
@@ -647,6 +681,21 @@ internal sealed class WindowPlacementService : IDisposable
         // Restored coordinates are authoritative; only clamp bounds that no longer fit the active display topology.
         KeepCurrentBoundsInWorkArea(root);
         _placementReady = true;
+        if (result.Value is { } saved && _appWindow.IsVisible && _appWindow.Presenter is OverlappedPresenter presenter)
+        {
+            if (saved.Presentation == WindowPresentation.Minimized && _restoreInBackground
+                && presenter.IsMinimizable && _showInTaskbar != false)
+            {
+                presenter.Minimize(false);
+            }
+            else if (saved.Presentation == WindowPresentation.Maximized && presenter.IsMaximizable)
+            {
+                // Maximization can activate a WinUI window. Defer it until the user activates this widget.
+                if (_restoreInBackground) _maximizeOnActivation = true;
+                else presenter.Maximize();
+            }
+        }
+        UpdateInventory(includePlacementReady: true);
         if (!_closeSaveStarted && !s_preservingWorkspace)
         {
             _saveTimer.Start();
@@ -763,7 +812,7 @@ internal sealed class WindowPlacementService : IDisposable
     }
 
     /// <summary>Serializes placement writes and permits a later retry after a failed save.</summary>
-    private Task QueueSaveAsync(CancellationToken cancellationToken, bool closing = false)
+    private Task QueueSaveAsync(CancellationToken cancellationToken, bool closing = false, bool rememberPlacement = false)
     {
         if (_pendingSave.IsFaulted || _pendingSave.IsCanceled)
         {
@@ -771,8 +820,23 @@ internal sealed class WindowPlacementService : IDisposable
             _pendingSave = Task.CompletedTask;
         }
 
-        _pendingSave = PersistAsync(_pendingSave, closing, cancellationToken);
+        _pendingSave = PersistAsync(_pendingSave, closing, rememberPlacement, cancellationToken);
         return _pendingSave;
+    }
+
+    /// <summary>Adopts the current monitor and bounds after an explicit workspace command.</summary>
+    internal static async Task RememberPlacementAsync(Window window)
+    {
+        var placement = ActivePlacements.FirstOrDefault(candidate => ReferenceEquals(candidate._window, window));
+        if (placement is null || !placement._placementReady || placement._closeSaveStarted || s_preservingWorkspace) return;
+        try
+        {
+            await placement.QueueSaveAsync(CancellationToken.None, rememberPlacement: true);
+        }
+        catch (Exception exception)
+        {
+            await placement.NotifyPersistenceFailureAsync(exception);
+        }
     }
 
     /// <summary>Flushes a guarded dialog's placement and freezes queued writes before its own completion path closes it.</summary>
@@ -813,7 +877,7 @@ internal sealed class WindowPlacementService : IDisposable
     }
 
     /// <summary>Waits for earlier persistence and restoration before saving current placement.</summary>
-    private async Task PersistAsync(Task previousSave, bool closing, CancellationToken cancellationToken)
+    private async Task PersistAsync(Task previousSave, bool closing, bool rememberPlacement, CancellationToken cancellationToken)
     {
         await previousSave;
         if (_restoreTask is { } restoreTask)
@@ -840,16 +904,18 @@ internal sealed class WindowPlacementService : IDisposable
         bool? isOpen = WorkspaceWindowState.IsRestorable(_windowKey)
             ? !closing && WorkspaceWindowState.IsOpenWhileAlive(_windowKey, _appWindow.IsVisible)
             : null;
-        if (_placementReady)
+        if (_placementReady && !_maximizeOnActivation)
         {
+            var placementRevision = _snapping?.PlacementRevision ?? 0;
             var result = await _application.SaveWindowStateAsync(
                 _windowKey,
                 _windowHandle.ToInt64(),
-                cancellationToken, isOpen);
+                cancellationToken, isOpen, rememberPlacement || _snapping is null || placementRevision != _savedPlacementRevision);
             if (!result.Succeeded)
             {
                 throw new InvalidOperationException($"Window state could not be saved ({result.Code}).");
             }
+            _savedPlacementRevision = placementRevision;
         }
         else if (isOpen is { } open)
         {
@@ -959,6 +1025,7 @@ internal sealed class WindowPlacementService : IDisposable
         _saveTimer.Stop();
         _saveTimer.Tick -= SaveTimer_Tick;
         ActivePlacements.Remove(this);
+        UpdateInventory();
         if (_xamlRoot is not null)
         {
             _xamlRoot.Changed -= XamlRoot_Changed;
@@ -1046,6 +1113,13 @@ internal sealed class WindowPlacementService : IDisposable
         const uint timeChange = 0x001E;
         const uint powerBroadcast = 0x0218;
         const int resumeAutomatic = 0x0012;
+        const uint exitSizeMove = 0x0232;
+        if (message == exitSizeMove && _placementReady && !_disposed && !_closeSaveStarted && !s_preservingWorkspace)
+        {
+            // The snapping registration finishes the gesture before the debounced save observes its revision.
+            _saveTimer.Stop();
+            _saveTimer.Start();
+        }
         if (_windowKey == WindowStateKeys.Main &&
             (message == timeChange || (message == powerBroadcast && wParam == (IntPtr)resumeAutomatic)))
         {

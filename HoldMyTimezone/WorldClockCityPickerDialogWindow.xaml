@@ -64,7 +64,6 @@ VBWR E -->
             RowSpacing="12">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
@@ -73,16 +72,12 @@ VBWR E -->
                            AutomationProperties.HeadingLevel="Level1"
                            FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" />
                 <TextBlock x:Name="WelcomeMessageText" TextWrapping="Wrap" Visibility="Collapsed" />
+                <TextBlock x:Name="SuggestionText" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+                           Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </StackPanel>
             <controls:CityPickerControl x:Name="CityPicker" Grid.Row="1" SelectionChanged="CityPicker_SelectionChanged" />
-            <ScrollViewer x:Name="SuggestionScroll" Grid.Row="2" Visibility="Collapsed"
-                          VerticalScrollBarVisibility="Auto"
-                          HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled">
-                <TextBlock x:Name="SuggestionText" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-            </ScrollViewer>
             <StackPanel
-                Grid.Row="3"
+                Grid.Row="2"
                 HorizontalAlignment="Right"
                 Orientation="Horizontal"
                 Spacing="8">

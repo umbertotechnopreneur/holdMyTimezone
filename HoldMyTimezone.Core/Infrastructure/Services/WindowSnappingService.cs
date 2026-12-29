@@ -126,17 +126,16 @@ internal sealed class WindowSnappingService
         return point;
     }
 
-    /// <summary>Captures the starting monitor bounds, work area, and DPI thresholds.</summary>
-    private static WindowSnapSession CreateSession(IntPtr handle)
+    /// <summary>Captures the active monitor bounds and work area for snap guides.</summary>
+    private static WindowSnapSession CreateSession(IntPtr monitor, uint dpi, bool waitForEntry)
     {
-        var monitor = MonitorFromWindow(handle, 2);
         var info = new MonitorInformation { Size = Marshal.SizeOf<MonitorInformation>() };
         if (monitor == IntPtr.Zero || !GetMonitorInfo(monitor, ref info))
         {
             throw new Win32Exception(Marshal.GetLastPInvokeError(), "Unable to read the snapping monitor.");
         }
 
-        return new WindowSnapSession(info.Bounds.ToRectangle(), info.WorkArea.ToRectangle(), ReadDpi(handle));
+        return new WindowSnapSession(info.Bounds.ToRectangle(), info.WorkArea.ToRectangle(), dpi, waitForEntry);
     }
 
     /// <summary>Reads a valid DPI value for the window being dragged.</summary>
@@ -200,6 +199,8 @@ internal sealed class WindowSnappingService
         private readonly SubclassProcedure _callback;
         private readonly uint _threadId;
         private WindowSnapSession? _session;
+        private IntPtr _sessionMonitor;
+        private WindowSnapRectangle? _initialBounds;
         private WindowSnapGuideOverlay? _guides;
         private NativeRectangle _anchorBounds;
         private NativePoint _anchorCursor;
@@ -242,6 +243,9 @@ internal sealed class WindowSnappingService
         /// <inheritdoc />
         public bool PreserveUserPosition => _inMoveLoop || _preservePosition;
 
+        /// <inheritdoc />
+        public int PlacementRevision { get; private set; }
+
         #endregion
 
         #region Implementation
@@ -275,13 +279,22 @@ internal sealed class WindowSnappingService
                     _hasMoveAnchor = false;
                     _hasResizeAnchor = false;
                     _pendingFailure = null;
-                    _session = Volatile.Read(ref _owner._enabled) ? CreateSession(handle) : null;
+                    _initialBounds = GetWindowRect(handle, out var initial) ? initial.ToRectangle() : null;
+                    _sessionMonitor = MonitorFromWindow(handle, 2);
+                    _session = Volatile.Read(ref _owner._enabled)
+                        ? CreateSession(_sessionMonitor, ReadDpi(handle), waitForEntry: false) : null;
                 }
                 else if (message == ExitSizeMove)
                 {
                     _guides?.Hide();
                     _inMoveLoop = false;
                     _session = null;
+                    _sessionMonitor = IntPtr.Zero;
+                    if (_initialBounds is { } start && GetWindowRect(handle, out var end) && start != end.ToRectangle())
+                    {
+                        PlacementRevision++;
+                    }
+                    _initialBounds = null;
                     try
                     {
                         if (_faulted)
@@ -345,6 +358,23 @@ internal sealed class WindowSnappingService
             return DefSubclassProc(handle, message, wParam, lParam);
         }
 
+        /// <summary>Tracks the pointer's monitor and re-arms snap after the window crosses the seam.</summary>
+        private WindowSnapSession UpdateSession(NativePoint cursor, uint dpi)
+        {
+            var monitor = MonitorFromPoint(cursor, 0);
+            if (monitor == IntPtr.Zero) monitor = _sessionMonitor;
+            if (monitor == IntPtr.Zero) monitor = MonitorFromWindow(_handle, 2);
+            if (_session is null || monitor != _sessionMonitor)
+            {
+                var changed = _sessionMonitor != IntPtr.Zero && monitor != _sessionMonitor;
+                _guides?.Hide();
+                _session = CreateSession(monitor, dpi, waitForEntry: changed);
+                _sessionMonitor = monitor;
+            }
+            _session.UpdateDpi(dpi);
+            return _session;
+        }
+
         /// <summary>Translates raw pointer displacement into a visible-frame snap proposal.</summary>
         private bool ApplyMove(IntPtr rectanglePointer)
         {
@@ -379,7 +409,8 @@ internal sealed class WindowSnappingService
                 Right = checked(_anchorBounds.Right + deltaX),
                 Bottom = checked(_anchorBounds.Bottom + deltaY)
             };
-            if (_session is { IsSuppressed: true })
+            var session = UpdateSession(cursor, ReadDpi(_handle));
+            if (session.IsSuppressed)
             {
                 _guides?.Hide();
                 // Once the user exceeds the monitor's snap margin, peers and DWM frames no longer participate in this drag.
@@ -396,11 +427,9 @@ internal sealed class WindowSnappingService
             var bottomInset = outer.Bottom - visible.Bottom;
             var rawVisible = new WindowSnapRectangle(raw.Left + leftInset, raw.Top + topInset,
                 raw.Right - rightInset, raw.Bottom - bottomInset);
-            _session ??= CreateSession(_handle);
-            _session.UpdateDpi(ReadDpi(_handle));
-            var snapped = _session.Move(rawVisible, _owner.ReadPeers(_handle));
+            var snapped = session.Move(rawVisible, _owner.ReadPeers(_handle));
             // Preserve explicit off-screen/edge placement through queued DPI layout, not unrelated later interior moves.
-            _preservePosition = _session.IsSuppressed || _session.IsSnapped;
+            _preservePosition = session.IsSuppressed || session.IsSnapped || session.IsWaitingForEntry;
             var snapX = snapped.Left - rawVisible.Left;
             var snapY = snapped.Top - rawVisible.Top;
             raw.Left += snapX;
@@ -437,10 +466,10 @@ internal sealed class WindowSnappingService
                 8 => WindowSnapEdges.Bottom | WindowSnapEdges.Right,
                 _ => throw new ArgumentOutOfRangeException(nameof(sizingEdge))
             };
-            _session ??= CreateSession(_handle);
             var dpi = ReadDpi(_handle);
-            _session.UpdateDpi(dpi);
-            if (_session.IsSuppressed)
+            var cursor = ReadCursor();
+            var session = UpdateSession(cursor, dpi);
+            if (session.IsSuppressed)
             {
                 _guides?.Hide();
                 _preservePosition = true;
@@ -448,7 +477,6 @@ internal sealed class WindowSnappingService
             }
 
             var proposed = Marshal.PtrToStructure<NativeRectangle>(rectanglePointer);
-            var cursor = ReadCursor();
             if (!_hasResizeAnchor || _resizeDpi != dpi || _resizeEdges != edges)
             {
                 _resizeAnchorBounds = proposed;
@@ -497,10 +525,10 @@ internal sealed class WindowSnappingService
                 checked(raw.Right - rightInset), checked(raw.Bottom - bottomInset));
             var minimumWidth = Math.Max(1, checked(_resizeLimits.MinTrackSize.X - widthInset));
             var minimumHeight = Math.Max(1, checked(_resizeLimits.MinTrackSize.Y - heightInset));
-            var snapped = _session.Resize(rawVisible, _owner.ReadPeers(_handle), edges, minimumWidth, minimumHeight,
+            var snapped = session.Resize(rawVisible, _owner.ReadPeers(_handle), edges, minimumWidth, minimumHeight,
                 Math.Max(minimumWidth, checked(_resizeLimits.MaxTrackSize.X - widthInset)),
                 Math.Max(minimumHeight, checked(_resizeLimits.MaxTrackSize.Y - heightInset)));
-            _preservePosition = _session.IsSuppressed || _session.IsSnapped;
+            _preservePosition = session.IsSuppressed || session.IsSnapped || session.IsWaitingForEntry;
             raw.Left = checked((int)((long)raw.Left + snapped.Left - rawVisible.Left));
             raw.Top = checked((int)((long)raw.Top + snapped.Top - rawVisible.Top));
             raw.Right = checked((int)((long)raw.Right + snapped.Right - rawVisible.Right));
@@ -685,6 +713,10 @@ internal sealed class WindowSnappingService
     /// <summary>Resolves the monitor associated with a window and the supplied fallback rule.</summary>
     [DllImport("user32.dll")]
     private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+
+    /// <summary>Resolves the monitor containing a pointer position in physical desktop coordinates.</summary>
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromPoint(NativePoint point, uint flags);
 
     /// <summary>Reads native monitor bounds and work-area information.</summary>
     [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW", SetLastError = true)]

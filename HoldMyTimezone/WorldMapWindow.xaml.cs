@@ -85,7 +85,6 @@ internal sealed partial class WorldMapWindow : Window
         TitleBarLogo.Margin = compact ? new Thickness(8, 0, 8, 0) : new Thickness(16, 0, 10, 0);
         TitleBarLogo.Visibility = e.NewSize.Width < 240d ? Visibility.Collapsed : Visibility.Visible;
         TitleBarText.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-        ReferenceInstantText.Visibility = e.NewSize.Width < 640d ? Visibility.Collapsed : Visibility.Visible;
     }
 
     /// <summary>Updates the window's passive presentation from an application-provided snapshot.</summary>
@@ -93,7 +92,8 @@ internal sealed partial class WorldMapWindow : Window
     {
         WorldMapControl.Apply(snapshot.Map, _strings);
         WorldMapControl.Visibility = Visibility.Visible;
-        ReferenceInstantText.Text = $"{snapshot.InstantUtc.ToString("g", _strings.Culture)} UTC";
+        var mode = _strings.Translate(_controller.IsLive ? "Window.TimeLive" : "Window.TimeFixed");
+        ReferenceInstantText.Text = $"{mode} · {snapshot.InstantUtc.ToString("g", _strings.Culture)} UTC";
         var label = $"{_strings.Translate("WorldClock.ReferenceInstant")}: {ReferenceInstantText.Text}";
         AutomationProperties.SetName(ReferenceInstantText, label);
         ToolTipService.SetToolTip(ReferenceInstantText, label);

@@ -95,6 +95,7 @@ public static class SettingsCatalog
                     "home.city_id" => current with { HomeCityId = value.ToLowerInvariant() },
                     "astronomy.agenda.country_codes" => current with { AstronomyAgendaCountryCodes = ParseCountries(value) },
                     "astronomy.agenda.show_saints" => current with { AstronomyAgendaShowSaints = ParseBoolean(value) },
+                    "astronomy.calendar.show_month" => current with { AstronomyCalendarShowMonth = ParseBoolean(value) },
                     _ => throw new ArgumentException()
                 };
             }

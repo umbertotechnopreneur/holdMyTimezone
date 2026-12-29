@@ -28,6 +28,9 @@ public sealed record OperationResult<T>(
 
 }
 
+/// <summary>Describes the shell presentation saved alongside the normal window bounds.</summary>
+public enum WindowPresentation { Restored, Minimized, Maximized }
+
 /// <summary>Identifies one persisted top-level window placement in physical pixels.</summary>
 public sealed record WindowState(
     int X,
@@ -44,6 +47,9 @@ public sealed record WindowState(
 
     /// <summary>Gets the monitor device interface identity when Windows exposes one.</summary>
     public string? MonitorId { get; init; }
+
+    /// <summary>Gets the last shell presentation independently of the normal window bounds.</summary>
+    public WindowPresentation Presentation { get; init; }
 }
 
 /// <summary>Defines the minimum usable logical dimensions for a window surface.</summary>
@@ -390,7 +396,8 @@ public interface IHoldMyTimezoneApplication : IAsyncDisposable
     Task<OperationResult<int>> RevealOpenWindowsAsync(WindowRevealRequest request, CancellationToken cancellationToken);
 
     /// <summary>Persists the supplied window's native placement.</summary>
-    Task<OperationResult<WindowState>> SaveWindowStateAsync(string windowKey, long windowHandle, CancellationToken cancellationToken, bool? isOpen = null);
+    Task<OperationResult<WindowState>> SaveWindowStateAsync(string windowKey, long windowHandle, CancellationToken cancellationToken,
+        bool? isOpen = null, bool userChangedPlacement = true);
 
     /// <summary>Persists whether the identified window should be considered open.</summary>
     Task<OperationResult<bool>> SetWindowOpenStateAsync(string windowKey, bool isOpen, CancellationToken cancellationToken);

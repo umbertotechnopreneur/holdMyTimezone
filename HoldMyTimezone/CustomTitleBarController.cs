@@ -149,6 +149,7 @@ internal sealed class CustomTitleBarController : IDisposable
         }
 
         _root.ActualThemeChanged += Root_ActualThemeChanged;
+        _accessibility.HighContrastChanged += Accessibility_HighContrastChanged;
         _root.AddHandler(UIElement.PointerEnteredEvent, new PointerEventHandler(Root_PointerHovered), handledEventsToo: true);
         _root.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(Root_PointerHovered), handledEventsToo: true);
         _root.AddHandler(UIElement.PointerExitedEvent, new PointerEventHandler(Root_PointerExited), handledEventsToo: true);
@@ -596,6 +597,17 @@ internal sealed class CustomTitleBarController : IDisposable
         ThemeChanged?.Invoke(sender.ActualTheme);
     }
 
+    /// <summary>Updates caption colors and visibility when Windows changes high contrast outside the app.</summary>
+    private void Accessibility_HighContrastChanged(AccessibilitySettings sender, object args)
+    {
+        _root.DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_disposed) return;
+            ApplyTheme(_root.ActualTheme);
+            ApplyChromeVisibility(immediate: true);
+        });
+    }
+
     /// <summary>Queues geometry updates after the XAML root's scale or layout changes.</summary>
     private void XamlRoot_Changed(XamlRoot sender, XamlRootChangedEventArgs args) => QueueLayoutUpdate();
 
@@ -751,6 +763,7 @@ internal sealed class CustomTitleBarController : IDisposable
         _revealSurface.PointerCaptureLost -= RevealSurface_PointerCaptureLost;
         _rootGrid.Children.Remove(_revealSurface);
         _root.ActualThemeChanged -= Root_ActualThemeChanged;
+        _accessibility.HighContrastChanged -= Accessibility_HighContrastChanged;
         _dragRegion.Loaded -= DragRegion_Loaded;
         _dragRegion.SizeChanged -= DragRegion_SizeChanged;
         AttachXamlRoot(null);

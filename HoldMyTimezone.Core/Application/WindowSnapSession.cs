@@ -47,7 +47,7 @@ public enum WindowSnapEdges
     Bottom = 8
 }
 
-/// <summary>Calculates DPI-scaled edge snapping for movement and resizing on the starting monitor.</summary>
+/// <summary>Calculates DPI-scaled edge snapping for movement and resizing on one monitor.</summary>
 public sealed class WindowSnapSession
 {
 
@@ -56,13 +56,15 @@ public sealed class WindowSnapSession
     private int _guideDistance;
     private readonly WindowSnapRectangle _monitorBounds;
     private readonly WindowSnapRectangle _workArea;
+    private bool _waitingForEntry;
 
     #endregion
 
     #region Initialization
 
     /// <summary>Starts an operation on a physical monitor using ten/twenty logical-pixel snap/guide distances at the supplied DPI.</summary>
-    public WindowSnapSession(WindowSnapRectangle monitorBounds, WindowSnapRectangle workArea, uint dpi = 96)
+    public WindowSnapSession(WindowSnapRectangle monitorBounds, WindowSnapRectangle workArea, uint dpi = 96,
+        bool waitForEntry = false)
     {
         Validate(monitorBounds, nameof(monitorBounds));
         Validate(workArea, nameof(workArea));
@@ -73,6 +75,7 @@ public sealed class WindowSnapSession
 
         _monitorBounds = monitorBounds;
         _workArea = workArea;
+        _waitingForEntry = waitForEntry;
         UpdateDpi(dpi);
     }
 
@@ -93,10 +96,13 @@ public sealed class WindowSnapSession
     /// <summary>Gets whether a raw proposal exceeded the monitor's DPI-scaled snap margin, disabling snap until a new session.</summary>
     public bool IsSuppressed { get; private set; }
 
+    /// <summary>Indicates that the frame still straddles the seam with the previous monitor.</summary>
+    internal bool IsWaitingForEntry => _waitingForEntry;
+
     /// <summary>Gets whether the last valid move matched an eligible edge, including an exact zero-distance match.</summary>
     public bool IsSnapped { get; private set; }
 
-    /// <summary>Gets the starting monitor's physical bounds for clipping transient guides.</summary>
+    /// <summary>Gets the active monitor's physical bounds for clipping transient guides.</summary>
     public WindowSnapRectangle MonitorBounds => _monitorBounds;
 
     /// <summary>Gets the vertical guide for the selected horizontal alignment, if nearby.</summary>
@@ -238,10 +244,17 @@ public sealed class WindowSnapSession
             Validate(peer, nameof(peerBounds));
         }
 
-        if ((long)proposedBounds.Left < (long)_monitorBounds.Left - _snapDistance
+        var outside = (long)proposedBounds.Left < (long)_monitorBounds.Left - _snapDistance
             || (long)proposedBounds.Right > (long)_monitorBounds.Right + _snapDistance
             || (long)proposedBounds.Top < (long)_monitorBounds.Top - _snapDistance
-            || (long)proposedBounds.Bottom > (long)_monitorBounds.Bottom + _snapDistance)
+            || (long)proposedBounds.Bottom > (long)_monitorBounds.Bottom + _snapDistance;
+        if (_waitingForEntry)
+        {
+            // Crossing a seam can leave most of the frame on the old monitor for several pointer events.
+            if (outside) return false;
+            _waitingForEntry = false;
+        }
+        else if (outside)
         {
             // Permit near-edge overshoot so a sampled pointer move can still reach the monitor edge.
             // Deliberately moving farther outside releases snapping for the remainder of this drag.
